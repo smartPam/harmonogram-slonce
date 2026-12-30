@@ -17,7 +17,7 @@ class HarmonogramCard extends LitElement {
   static properties = {
     hass: { attribute: false },
     _config: { state: true }, _day: { state: true }, _draft: { state: true }, _tip: { state: true }, _undo: { state: true },
-    _copy: { state: true }, _open: { state: true }, _picker: { state: true }, _query: { state: true }, _error: { state: true }, _tick: { state: true },
+    _copy: { state: true }, _open: { state: true }, _peek: { state: true }, _picker: { state: true }, _query: { state: true }, _error: { state: true }, _tick: { state: true },
   };
 
   constructor() {
@@ -44,7 +44,10 @@ class HarmonogramCard extends LitElement {
   }
 
   setConfig(config) { this._config = config || {}; }
-  getCardSize() { return 12; }
+  getCardSize() { return this._folded ? 2 : 12; }
+
+  // Wyłączony harmonogram zwija się do nagłówka; strzałka pozwala zajrzeć do środka.
+  get _folded() { return !!this.hass && this._state?.state === 'off' && !this._peek; }
   getGridOptions() { return { columns: 12, min_columns: 6, rows: 'auto' }; }
 
   connectedCallback() {
@@ -116,15 +119,16 @@ class HarmonogramCard extends LitElement {
     this._selected = this._day ?? this._today.weekday;
     const rgb = this._config.color;
     const color = Array.isArray(rgb) ? `rgb(${rgb.map(Number).join(',')})` : '#ffc933';
-    return html`<ha-card style="--bar: ${color}">
+    const folded = this._folded;
+    return html`<ha-card class=${folded ? 'folded' : ''} style="--bar: ${color}">
       ${this._header(v, zone)}
-      <div class="columns">
+      ${folded ? nothing : html`<div class="columns">
         <div class="column">${this._sky(v)}${this._chart(v)}</div>
         <div class="column">${this._hours(v)}${this._force(v, zone)}${this._sun(v)}${this._entities(v)}
-          ${this._error ? html`<div class="toast" role="alert"><span>${this._error}</span></div>` : nothing}
-          ${this._undo ? html`<div class="toast" role="status"><span>${this._undo.text}</span><button @click=${this._doUndo}>${this._txt.undo}</button></div>` : nothing}
         </div>
-      </div>
+      </div>`}
+      ${this._error ? html`<div class="toast" role="alert"><span>${this._error}</span></div>` : nothing}
+      ${this._undo ? html`<div class="toast" role="status"><span>${this._undo.text}</span><button @click=${this._doUndo}>${this._txt.undo}</button></div>` : nothing}
     </ha-card>`;
   }
 
@@ -147,8 +151,9 @@ class HarmonogramCard extends LitElement {
     return html`<div class="head">
       <span class="round ${on ? 'on' : ''}"><ha-icon icon="mdi:lightbulb"></ha-icon></span>
       <div class="grow"><div class="title">${this._config.name || this._state.attributes.friendly_name}</div><div class="sub">${text}</div></div>
+      ${enabled ? nothing : html`<button class="icon" aria-expanded=${!!this._peek} aria-label=${this._peek ? this._txt.fold : this._txt.unfold} @click=${() => { this._peek = !this._peek; }}><ha-icon icon=${this._peek ? 'mdi:chevron-up' : 'mdi:chevron-down'}></ha-icon></button>`}
       <button class="toggle ${enabled ? 'on' : ''}" role="switch" aria-checked=${enabled} aria-label=${this._txt.automation}
-        @click=${() => this.hass.callService('switch', enabled ? 'turn_off' : 'turn_on', { entity_id: this._config.entity })}><span><i></i></span></button>
+        @click=${() => { this._peek = false; this.hass.callService('switch', enabled ? 'turn_off' : 'turn_on', { entity_id: this._config.entity }); }}><span><i></i></span></button>
     </div>`;
   }
 
@@ -168,6 +173,14 @@ class HarmonogramCard extends LitElement {
         <path class="curve" d=${'M' + line(0, DAY)}></path><path class="horizon" d=${`M0 ${level}H400`}></path>
         <circle class=${up ? 'up' : 'down'} cx=${x(now)} cy=${y(now)} r="9"></circle>`}
       </svg></div>`;
+  }
+
+  updated() { this._contrast(); }
+
+  // Tło karty w motywie może być obrazem albo gradientem, więc kontrast liczymy z koloru tekstu.
+  _contrast() {
+    const card = this.renderRoot.querySelector('ha-card'), c = card && getComputedStyle(card).color.match(/^rgba?\((\d+)\D+(\d+)\D+(\d+)/);
+    if (c) this.style.setProperty('--contrast', c[1] * 0.3 + c[2] * 0.59 + c[3] * 0.11 > 140 ? '#1c1c1c' : '#fff');
   }
 
   _bars(v, d) {
@@ -337,8 +350,8 @@ class HarmonogramCard extends LitElement {
 
   static styles = css`
     :host { display: block; --ink: var(--primary-text-color, #212121); --soft: var(--secondary-text-color, #727272); --acc: var(--primary-color, #03a9f4); --onacc: var(--text-primary-color, #fff);
-      --fill: color-mix(in srgb, var(--ink) 9%, transparent); --fill2: color-mix(in srgb, var(--ink) 17%, transparent); --edge: var(--divider-color, #ddd); --back: var(--ha-card-background, var(--card-background-color, #fff)); }
-    ha-card { --dim: color-mix(in srgb, var(--bar) 36%, var(--back)); padding: 14px; color: var(--ink); font-size: 16px; line-height: 1.35; box-sizing: border-box; }
+      --fill: color-mix(in srgb, var(--ink) 9%, transparent); --fill2: color-mix(in srgb, var(--ink) 17%, transparent); --edge: var(--divider-color, #ddd); }
+    ha-card { --dim: color-mix(in srgb, var(--bar) 36%, transparent); padding: 14px; color: var(--ink); font-size: 16px; line-height: 1.35; box-sizing: border-box; }
     * { box-sizing: border-box; }
     button, input, select { font: inherit; color: inherit; }
     button { border: 0; background: none; cursor: pointer; padding: 0; }
@@ -352,7 +365,7 @@ class HarmonogramCard extends LitElement {
     .note.warn { color: var(--warning-color, #b57b00); }
     .pad { padding: 12px 4px; }
     .text { font-size: 15px; color: var(--soft); }
-    .head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+    .head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; } .folded .head { margin-bottom: 0; } .folded .toast { margin-top: 12px; }
     .title { font-size: 18px; font-weight: 500; }
     .sub { font-size: 14px; color: var(--soft); }
     .round { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--fill); color: var(--soft); --mdc-icon-size: 22px; }
@@ -367,7 +380,7 @@ class HarmonogramCard extends LitElement {
     .times div:nth-child(2) { text-align: center; } .times div:nth-child(3) { text-align: right; }
     .times b { display: block; font-size: 18px; font-weight: 400; color: var(--ink); }
     .sky svg { display: block; width: 100%; height: auto; overflow: visible; }
-    .night { fill: color-mix(in srgb, #3d5a99 42%, var(--back)); } .day { fill: #5b9fd6; }
+    .night { fill: color-mix(in srgb, #3d5a99 42%, transparent); } .day { fill: #5b9fd6; }
     .curve { fill: none; stroke: #7f9cc0; stroke-width: 2; } .horizon { stroke: var(--soft); stroke-width: 1.5; }
     circle { stroke: var(--bar); stroke-width: 2.5; } circle.up { fill: var(--bar); } circle.down { fill: var(--dim); }
     .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 44px; padding: 0 6px 0 0; border-radius: 10px; }
@@ -383,8 +396,8 @@ class HarmonogramCard extends LitElement {
     .handle.start { margin-left: -26px; } .handle.end { margin-left: -6px; }
     .handle svg { position: absolute; top: 4px; left: 16px; } .handle.end svg { left: -4px; }
     .handle path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-    .halo { stroke: var(--back); stroke-width: 4; } .mark { stroke: var(--ink); stroke-width: 1.5; }
-    .bubble { position: absolute; bottom: 42px; transform: translateX(-50%); padding: 5px 10px; border-radius: 8px; background: var(--ink); color: var(--back); font-size: 17px; font-weight: 700; white-space: nowrap; pointer-events: none; z-index: 2; }
+    .halo { stroke: var(--contrast, #fff); stroke-width: 4; } .mark { stroke: var(--ink); stroke-width: 1.5; }
+    .bubble { position: absolute; bottom: 42px; transform: translateX(-50%); padding: 5px 10px; border-radius: 8px; background: #2b2f36; color: #fff; box-shadow: 0 0 0 1px rgb(255 255 255 / 30%); font-size: 17px; font-weight: 700; white-space: nowrap; pointer-events: none; z-index: 2; }
     .axis { display: flex; justify-content: space-between; padding: 4px 6px 0 44px; font-size: 13px; color: var(--soft); }
     .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 4px; font-size: 13px; color: var(--soft); }
     .legend span { display: flex; align-items: center; gap: 6px; } .legend i { width: 14px; height: 14px; border-radius: 3px; }
@@ -393,7 +406,7 @@ class HarmonogramCard extends LitElement {
     .range { display: flex; align-items: center; gap: 8px; }
     .field { flex: 1; min-width: 0; height: 38px; display: flex; align-items: center; border: 1px solid var(--edge); border-radius: 10px; background: var(--fill); font-size: 18px; }
     select { flex: 1; min-width: 0; height: 36px; padding: 0 6px; border: 0; border-radius: 10px; background: transparent; appearance: none; cursor: pointer; }
-    option { background: var(--card-background-color, #fff); color: var(--ink); }
+    option { background: Canvas; color: CanvasText; }
     .hour { text-align: right; text-align-last: right; } .min { text-align: left; text-align-last: left; }
     .icon { flex: none; width: 40px; height: 40px; display: grid; place-items: center; color: var(--soft); }
     .pair { display: flex; gap: 8px; } .pair > * { flex: 1; }
@@ -414,9 +427,9 @@ class HarmonogramCard extends LitElement {
     .entity { display: flex; align-items: center; }
     .entity-main { flex: 1; min-width: 0; min-height: 50px; display: flex; align-items: center; gap: 12px; text-align: left; } .entity-main > span:last-child { min-width: 0; }
     .name { display: block; font-size: 15px; font-weight: 500; }
-    input { height: 40px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 10px; background: var(--back); font-size: 16px; }
+    input { height: 40px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 10px; background: var(--fill); font-size: 16px; }
     .list { max-height: 260px; overflow-y: auto; } .list button { display: block; width: 100%; min-height: 48px; padding: 4px; text-align: left; }
-    .toast { position: sticky; bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 4px 6px 4px 14px; border-radius: 10px; background: var(--ink); color: var(--back); font-size: 15px; z-index: 3; }
+    .toast { position: sticky; bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 4px 6px 4px 14px; border-radius: 10px; background: #2b2f36; color: #fff; box-shadow: 0 0 0 1px rgb(255 255 255 / 30%); font-size: 15px; z-index: 3; }
     .toast button { min-height: 40px; padding: 0 12px; font-weight: 700; }
   `;
 }
