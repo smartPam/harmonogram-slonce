@@ -17,12 +17,12 @@ class HarmonogramCard extends LitElement {
   static properties = {
     hass: { attribute: false },
     _config: { state: true }, _day: { state: true }, _draft: { state: true }, _tip: { state: true }, _undo: { state: true },
-    _copy: { state: true }, _open: { state: true }, _peek: { state: true }, _picker: { state: true }, _query: { state: true }, _error: { state: true }, _tick: { state: true },
+    _copy: { state: true }, _open: { state: true }, _folds: { state: true }, _picker: { state: true }, _query: { state: true }, _error: { state: true }, _tick: { state: true },
   };
 
   constructor() {
     super();
-    this._draft = null; this._day = null; this._tip = null; this._undo = null; this._copy = null;
+    this._folds = {}; this._draft = null; this._day = null; this._tip = null; this._undo = null; this._copy = null;
     this._open = false; this._picker = false; this._query = ''; this._error = ''; this._tick = 0;
   }
 
@@ -43,11 +43,38 @@ class HarmonogramCard extends LitElement {
     };
   }
 
-  setConfig(config) { this._config = config || {}; }
+  setConfig(config) {
+    this._config = config || {};
+    this._folds = {};
+    try { if (localStorage.getItem(this._foldKey)) this._folds = { on: true }; } catch { /* brak dostępu */ }
+  }
+
   getCardSize() { return this._folded ? 2 : 12; }
 
-  // Wyłączony harmonogram zwija się do nagłówka; strzałka pozwala zajrzeć do środka.
-  get _folded() { return !!this.hass && this._state?.state === 'off' && !this._peek; }
+  // Strzałka zwija kartę do nagłówka. Bez wyboru zwija się tylko wyłączony harmonogram.
+  // Zwinięcie włączonego jest pamiętane w tej przeglądarce, podgląd wyłączonego tylko do jego włączenia.
+  get _folded() {
+    const state = this._state?.state;
+    return !!state && (this._folds[state] ?? state === 'off');
+  }
+
+  get _foldKey() { return DOMAIN + ':folded:' + this._config.entity; }
+
+  _setFold(folded) {
+    const { state } = this._state;
+    this._folds = { ...this._folds, [state]: folded };
+    if (state !== 'on') return;
+    try {
+      if (folded) localStorage.setItem(this._foldKey, '1');
+      else localStorage.removeItem(this._foldKey);
+    } catch { /* przeglądarka nie pozwala zapisywać */ }
+  }
+
+  _toggle(enabled) {
+    if (enabled) this._folds = { on: this._folds.on };
+    this.hass.callService('switch', enabled ? 'turn_off' : 'turn_on', { entity_id: this._config.entity });
+  }
+
   getGridOptions() { return { columns: 12, min_columns: 6, rows: 'auto' }; }
 
   connectedCallback() {
@@ -138,7 +165,7 @@ class HarmonogramCard extends LitElement {
   }
 
   _header(v, zone) {
-    const enabled = this._state.state === 'on';
+    const enabled = this._state.state === 'on', folded = this._folded;
     const on = v.entities.some((e) => this.hass.states[e]?.state === 'on');
     const next = v.next_change;
     let text;
@@ -151,9 +178,9 @@ class HarmonogramCard extends LitElement {
     return html`<div class="head">
       <span class="round ${on ? 'on' : ''}"><ha-icon icon="mdi:lightbulb"></ha-icon></span>
       <div class="grow"><div class="title">${this._config.name || this._state.attributes.friendly_name}</div><div class="sub">${text}</div></div>
-      ${enabled ? nothing : html`<button class="icon" aria-expanded=${!!this._peek} aria-label=${this._peek ? this._txt.fold : this._txt.unfold} @click=${() => { this._peek = !this._peek; }}><ha-icon icon=${this._peek ? 'mdi:chevron-up' : 'mdi:chevron-down'}></ha-icon></button>`}
+      <button class="icon" aria-expanded=${!folded} aria-label=${folded ? this._txt.unfold : this._txt.fold} @click=${() => this._setFold(!folded)}><ha-icon icon=${folded ? 'mdi:chevron-down' : 'mdi:chevron-up'}></ha-icon></button>
       <button class="toggle ${enabled ? 'on' : ''}" role="switch" aria-checked=${enabled} aria-label=${this._txt.automation}
-        @click=${() => { this._peek = false; this.hass.callService('switch', enabled ? 'turn_off' : 'turn_on', { entity_id: this._config.entity }); }}><span><i></i></span></button>
+        @click=${() => this._toggle(enabled)}><span><i></i></span></button>
     </div>`;
   }
 
