@@ -1,4 +1,5 @@
 import { LitElement, html, svg, css, nothing } from 'lit';
+import { guard } from 'lit/directives/guard.js';
 import { DAY, two, fmt, cut, planned, lit, describe, bounds, local, when, ago } from './logic.js';
 import { texts, pageTexts } from './i18n.js';
 
@@ -150,13 +151,20 @@ class HarmonogramCard extends LitElement {
     return html`<ha-card class=${folded ? 'folded' : ''} style="--bar: ${color}">
       ${this._header(v, zone)}
       ${folded ? nothing : html`<div class="columns">
-        <div class="column">${this._sky(v)}${this._chart(v)}</div>
+        <div class="column">${this._cached(v)}</div>
         <div class="column">${this._hours(v)}${this._force(v, zone)}${this._sun(v)}${this._entities(v)}
         </div>
       </div>`}
       ${this._error ? html`<div class="toast" role="alert"><span>${this._error}</span></div>` : nothing}
       ${this._undo ? html`<div class="toast" role="status"><span>${this._undo.text}</span><button @click=${this._doUndo}>${this._txt.undo}</button></div>` : nothing}
     </ha-card>`;
+  }
+
+  // Rysunek słońca i wykres tygodnia powstają od nowa tylko wtedy, gdy zmieniło się coś, co na nich widać.
+  _cached(v) {
+    const { weekday, minute } = this._today, txt = this._txt, elevation = this.hass.states['sun.sun']?.attributes.elevation;
+    return html`${guard([v.sun_days, weekday, minute, elevation, txt], () => this._sky(v))}
+      ${guard([v.week, v.sun_days, weekday, minute, this._selected, this._tip, txt], () => this._chart(v))}`;
   }
 
   _until(iso, zone, prefix) {
@@ -202,7 +210,10 @@ class HarmonogramCard extends LitElement {
       </svg></div>`;
   }
 
-  updated() { this._contrast(); }
+  updated(changed) {
+    const old = changed.get('hass');
+    if (!old || changed.has('_tick') || old.themes !== this.hass?.themes || old.selectedTheme !== this.hass?.selectedTheme) this._contrast();
+  }
 
   // Tło karty w motywie może być obrazem albo gradientem, więc kontrast liczymy z koloru tekstu.
   _contrast() {
@@ -241,6 +252,7 @@ class HarmonogramCard extends LitElement {
     const b = bounds(v.week[this._selected], i, k);
     const put = (m, delay) => {
       const n = clamp(Math.round(m / 5) * 5, b.min, b.max) % DAY;
+      if (n === this._view.week[this._selected][i][k]) return;
       const day = this._selected, week = this._view.week.map((w, d) => (d !== day ? w : w.map((o, j) => (j !== i ? o : k ? [o[0], n] : [n, o[1]]))));
       this._tip = { i, k };
       if (delay === null) this._draft = { ...this._draft, week }; else this._change({ week }, { delay });

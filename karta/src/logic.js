@@ -53,9 +53,11 @@ export function bounds(list, i, k) {
 }
 
 // Data i godzina w strefie czasowej Home Assistant.
+const formats = {};
 export function local(date, zone) {
   const p = {};
-  for (const x of new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date)) p[x.type] = +x.value;
+  formats[zone] ??= new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  for (const x of formats[zone].formatToParts(date)) p[x.type] = +x.value;
   const day = Date.UTC(p.year, p.month - 1, p.day) / 864e5;
   return { day, minute: p.hour * 60 + p.minute, weekday: mod(day + 3, 7) };
 }

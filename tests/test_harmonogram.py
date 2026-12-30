@@ -278,3 +278,26 @@ async def test_flow_copies_helper(hass, calls):
     await hass.async_block_till_done()
     assert hass.states.get(SW).state == "on"
     await unload(hass)
+
+
+async def test_sun_is_reused_until_something_changes(hass, start, calls, freezer):
+    from unittest.mock import patch
+
+    from custom_components.harmonogram_slonce.sun import SunCalc
+
+    await start("2026-12-30 12:00", every([1200, 60]))
+    manager = hass.config_entries.async_entries("harmonogram_slonce")[0].runtime_data
+    before = manager.attributes()["sun_days"]
+    with patch.object(SunCalc, "_compute", side_effect=AssertionError("liczy ponownie")):
+        assert manager.attributes()["sun_days"] == before
+
+    manager.async_change({"sun": manager.data["sun"] | {"set": 45}})
+    moved = manager.attributes()["sun_days"]
+    assert moved[2]["dark_from"] != before[2]["dark_from"]
+
+    await hass.config.async_update(latitude=40.0)
+    await hass.async_block_till_done()
+    assert manager.attributes()["sun_days"][2]["set"] != moved[2]["set"]
+
+    freezer.move_to("2027-01-06 12:00:00+01:00")
+    assert manager.attributes()["sun_days"] != moved

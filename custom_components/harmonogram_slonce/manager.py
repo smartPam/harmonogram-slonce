@@ -49,6 +49,8 @@ class ScheduleManager:
         self.schedule_on = False
         self.next_change: datetime | None = None
         self.on_update: Callable[[], None] | None = None
+        self._sun: SunCalc | None = None
+        self._sun_key: tuple[Any, ...] | None = None
         self._started = False
         self._timer: CALLBACK_TYPE | None = None
         self._unsub_states: CALLBACK_TYPE | None = None
@@ -142,10 +144,28 @@ class ScheduleManager:
         self._timer = None
         self._evaluate(now)
 
+    def _sun_calc(self) -> SunCalc:
+        """Obliczenia słońca wspólne dla zegara i karty.
+
+        Liczone od nowa tylko po zmianie dnia, ustawień słońca albo położenia.
+        """
+        config = self.hass.config
+        key = (
+            dt_util.now().date(),
+            tuple(sorted(self.data["sun"].items())),
+            config.latitude,
+            config.longitude,
+            config.elevation,
+        )
+        if self._sun is None or key != self._sun_key:
+            self._sun = SunCalc(self.hass, dict(self.data["sun"]))
+            self._sun_key = key
+        return self._sun
+
     def _calculate(self, now: datetime) -> None:
         tz = dt_util.get_default_time_zone()
         today = now.astimezone(tz).date()
-        sun = SunCalc(self.hass, self.data["sun"])
+        sun = self._sun_calc()
         segments = engine.lit_segments(self.data["week"], sun, today, tz)
         self.schedule_on, self.next_change = engine.state_at(segments, now)
 
@@ -280,7 +300,7 @@ class ScheduleManager:
         tz = dt_util.get_default_time_zone()
         today = dt_util.now().date()
         monday = today - timedelta(days=today.weekday())
-        sun = SunCalc(self.hass, self.data["sun"])
+        sun = self._sun_calc()
         dark = engine.nights(sun, [monday + timedelta(days=i) for i in range(-2, 8)])
         days = []
         for i in range(7):
