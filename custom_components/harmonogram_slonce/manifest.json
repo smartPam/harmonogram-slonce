@@ -1,0 +1,23 @@
+{
+  "domain": "harmonogram_slonce",
+  "name": "Harmonogram ze słońcem",
+  "after_dependencies": [
+    "schedule",
+    "sun"
+  ],
+  "codeowners": [
+    "@smartPam"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/smartPam/harmonogram-slonce",
+  "integration_type": "helper",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/smartPam/harmonogram-slonce/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

@@ -1,0 +1,280 @@
+"""Zachowanie harmonogramu na prawdziwym rdzeniu Home Assistant."""
+
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.core import CoreState
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
+
+from custom_components.harmonogram_slonce.const import DOMAIN, default_options
+
+TZ = ZoneInfo("Europe/Warsaw")
+SW = "switch.lampy"
+NIGHT = {"mode": "time", "rise": 0, "set": 0, "ang_rise": -2.5, "ang_set": -2.5}
+
+
+def at(text):
+    return datetime.fromisoformat(text).replace(tzinfo=TZ)
+
+
+@pytest.fixture
+def calls(hass):
+    """Encje reagują na polecenia, a polecenia są zapisywane."""
+    log = []
+
+    async def handle(call):
+        ids = call.data["entity_id"]
+        log.append((dt_util.now().strftime("%a %H:%M"), call.service, sorted(ids)))
+        for e in ids:
+            hass.states.async_set(e, call.service[5:])
+
+    hass.services.async_register("homeassistant", "turn_on", handle)
+    hass.services.async_register("homeassistant", "turn_off", handle)
+    return log
+
+
+async def unload(hass):
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.fixture
+async def start(hass, freezer, hass_ws_client, hass_admin_user, calls):
+    await hass.config.async_set_time_zone("Europe/Warsaw")
+    hass.config.latitude, hass.config.longitude, hass.config.elevation = 52.23, 21.01, 0
+
+    async def _start(now, week, entities=("light.a", "light.b"), **extra):
+        freezer.move_to(at(now))
+        for e in entities:
+            hass.states.async_set(e, "off")
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="Lampy",
+            options=default_options()
+            | {"week": week, "entities": list(entities), "sun": NIGHT}
+            | extra,
+        )
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        refresh = await hass.auth.async_create_refresh_token(hass_admin_user, 'https://example.com/app')
+
+        async def update(**changes):
+            client = await hass_ws_client(hass, hass.auth.async_create_access_token(refresh))
+            await client.send_json_auto_id(
+                {"type": f"{DOMAIN}/update", "entity_id": SW, "changes": changes}
+            )
+            answer = await client.receive_json()
+            await hass.async_block_till_done()
+            return answer
+
+        async def go(until, step=1):
+            now, end = dt_util.utcnow(), at(until)
+            while now < end:
+                now = min(now + timedelta(minutes=step), end)
+                freezer.move_to(now)
+                async_fire_time_changed(hass, now)
+                await hass.async_block_till_done()
+
+        return entry, update, go
+
+    yield _start
+    await unload(hass)
+
+
+def every(*ranges):
+    return [[list(r) for r in ranges] for _ in range(7)]
+
+
+async def test_over_midnight_two_commands_only(hass, start, calls):
+    """20:00-1:00: o północy nic nie wychodzi."""
+    _, _, go = await start("2026-12-30T19:00", every((1200, 60)))
+    await go("2026-12-31T19:00")
+    assert calls == [
+        ("Wed 20:00", "turn_on", ["light.a", "light.b"]),
+        ("Thu 01:00", "turn_off", ["light.a", "light.b"]),
+    ]
+
+
+async def test_touching_ranges_do_not_blink(hass, start, calls):
+    """Godziny do 24:00 i od 0:00 następnego dnia to jedno świecenie."""
+    week = every()
+    week[2], week[3] = [[1200, 0]], [[0, 90]]
+    _, _, go = await start("2026-12-30T19:00", week)
+    await go("2026-12-31T06:00")
+    assert [c[:2] for c in calls] == [("Wed 20:00", "turn_on"), ("Thu 01:30", "turn_off")]
+
+
+async def test_idle_midnights_send_nothing(hass, start, calls):
+    _, _, go = await start("2026-12-30T19:00", every())
+    await go("2027-01-02T19:00", step=30)
+    assert calls == []
+
+
+async def test_sun_and_hours(hass, start, calls):
+    """Zachód 15:32, wschód 7:45: godziny ORAZ słońce."""
+    sun = NIGHT | {"set": 15, "rise": -15}
+    _, _, go = await start("2026-12-30T04:00", every((330, 510), (900, 1380)), sun=sun)
+    await go("2026-12-31T04:00")
+    names = [c[:2] for c in calls]
+    assert names[0] == ("Wed 05:30", "turn_on")
+    assert names[3] == ("Wed 23:00", "turn_off")
+    assert "Wed 07:28" <= names[1][0] <= "Wed 07:32"
+    assert "Wed 15:45" <= names[2][0] <= "Wed 15:49"
+
+
+async def test_angle(hass, start, calls):
+    sun = NIGHT | {"mode": "angle", "ang_set": -6.0, "ang_rise": -6.0}
+    _, _, go = await start("2026-12-30T12:00", every((900, 1380)), sun=sun)
+    await go("2026-12-30T17:00")
+    assert len(calls) == 1 and "Wed 16:09" <= calls[0][0] <= "Wed 16:15"
+
+
+async def test_wall_switch_is_respected(hass, start, calls):
+    _, _, go = await start("2026-12-30T19:00", every((1200, 1380)))
+    await go("2026-12-30T20:30")
+    hass.states.async_set("light.a", "off")
+    await go("2026-12-30T22:59")
+    assert len(calls) == 1
+    await go("2026-12-30T23:01")
+    assert calls[1:] == [("Wed 23:00", "turn_off", ["light.b"])]
+
+
+async def test_force_until_change(hass, start, calls):
+    _, update, go = await start("2026-12-30T18:00", every((1200, 1380)))
+    await update(force={"state": "on"})
+    assert calls[-1][1:] == ("turn_on", ["light.a", "light.b"])
+    assert hass.states.get(SW).attributes["force"]["state"] == "on"
+    await go("2026-12-30T20:01")
+    assert hass.states.get(SW).attributes["force"]["state"] == "auto"
+    assert len(calls) == 1  # już świecą, nic nie wysyłamy
+    await update(force={"state": "off"})
+    await go("2026-12-31T19:00", step=5)
+    assert [c[1] for c in calls] == ["turn_on", "turn_off"]
+    await go("2026-12-31T20:01")
+    assert calls[-1][:2] == ("Thu 20:00", "turn_on")
+
+
+async def test_force_hold_and_back(hass, start, calls):
+    _, update, go = await start("2026-12-30T18:00", every((1200, 1380)))
+    await update(force={"state": "on", "mode": "hold"})
+    await go("2026-12-31T12:00", step=10)
+    assert len(calls) == 1
+    await update(force={"state": "auto"})
+    assert calls[-1][1] == "turn_off" and len(calls) == 2
+
+
+async def test_edit_applies_only_when_state_changes(hass, start, calls):
+    _, update, _ = await start("2026-12-30T21:00", every((1200, 1380)))
+    assert len(calls) == 1  # start w trakcie świecenia
+    await update(week=every((1200, 1320)))
+    assert len(calls) == 1
+    await update(week=every((1320, 1380)))
+    assert calls[1][1] == "turn_off"
+
+
+async def test_added_entity_only(hass, start, calls):
+    _, update, _ = await start("2026-12-30T21:00", every((1200, 1380)))
+    hass.states.async_set("light.a", "off")
+    hass.states.async_set("switch.c", "off")
+    await update(entities=["light.a", "light.b", "switch.c"])
+    assert calls[1:] == [("Wed 21:00", "turn_on", ["switch.c"])]
+
+
+async def test_disabled(hass, start, calls):
+    _, update, go = await start("2026-12-30T19:00", every((1200, 1380)))
+    await hass.services.async_call("switch", "turn_off", {"entity_id": SW}, blocking=True)
+    await go("2026-12-30T21:00", step=5)
+    assert calls == []
+    await hass.services.async_call("switch", "turn_on", {"entity_id": SW}, blocking=True)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+
+async def test_unavailable_catches_up_once(hass, start, calls):
+    _, _, go = await start("2026-12-30T19:00", every((1200, 1380)))
+    hass.states.async_set("light.a", "unavailable")
+    await go("2026-12-30T20:05")
+    assert calls == [("Wed 20:00", "turn_on", ["light.b"])]
+    hass.states.async_set("light.a", "off")
+    await hass.async_block_till_done()
+    assert calls[1:] == [("Wed 20:05", "turn_on", ["light.a"])]
+    # krótka przerwa bez zmiany w harmonogramie nie zapala zgaszonej lampy
+    for state in ("off", "unavailable", "off"):
+        hass.states.async_set("light.a", state)
+    await hass.async_block_till_done()
+    assert len(calls) == 2
+
+
+async def test_restart(hass, start, calls, freezer):
+    entry, _, go = await start("2026-12-30T19:00", every((1200, 1380)))
+    await go("2026-12-30T20:30")
+    hass.states.async_set("light.a", "off")
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(calls) == 1  # bez pominiętej zmiany nic nie wysyłamy
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    freezer.move_to(at("2026-12-30T23:30"))
+    hass.set_state(CoreState.starting)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire("homeassistant_started")
+    await hass.async_block_till_done()
+    assert calls[1:] == [("Wed 23:30", "turn_off", ["light.b"])]
+
+
+@pytest.mark.parametrize(("day", "before"), [("2027-03-27", 9), ("2027-10-30", 11)])
+async def test_clock_change(hass, start, calls, day, before):
+    """Zmiana czasu: godziny są zegarowe, a przedział trwa dalej."""
+    _, _, go = await start(f"{day}T20:00", every((1260, 360)))
+    nxt = (datetime.fromisoformat(day) + timedelta(days=1)).date()
+    await go(f"{nxt}T07:00")
+    first, last = calls
+    assert (first[0][4:], first[1]) == ("21:00", "turn_on")
+    assert last[1] == "turn_off" and last[0][4:] <= "06:00"
+
+
+async def test_bad_data_is_rejected(hass, start, calls):
+    _, update, _ = await start("2026-12-30T19:00", every())
+    assert not (await update(week=[[]]))["success"]
+    assert not (await update(entities=["lock.dom"]))["success"]
+    assert not (await update(week=every((0, 1440))))["success"]
+    assert (await update(week=every((0, 1439))))["success"]
+
+
+async def test_attributes_for_card(hass, start, calls):
+    _, _, _ = await start("2026-12-30T19:00", every((1200, 60)))
+    a = hass.states.get(SW).attributes
+    assert len(a["sun_days"]) == 7
+    wed = a["sun_days"][2]
+    assert 463 <= wed["rise"] <= 467 and 929 <= wed["set"] <= 934
+    assert wed["night"] == [[0, wed["dark_to"]], [wed["dark_from"], 1440]]
+    assert a["target"] == "off" and a["next_change"].startswith("2026-12-30T19:00")
+
+
+@pytest.mark.parametrize('expected_lingering_timers', [True])
+async def test_flow_copies_helper(hass, calls):
+    assert await async_setup_component(
+        hass,
+        "schedule",
+        {"schedule": {"stare": {"name": "Stare", "wednesday": [{"from": "05:30", "to": "07:30"}, {"from": "20:00", "to": "24:00"}]}}},
+    )
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    done = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"name": "Lampy", "copy_from": "schedule.stare"}
+    )
+    assert done["type"] == "create_entry"
+    assert done["options"]["week"][2] == [[330, 450], [1200, 0]]
+    await hass.async_block_till_done()
+    assert hass.states.get(SW).state == "on"
+    await unload(hass)

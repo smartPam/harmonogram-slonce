@@ -1,0 +1,13 @@
+{
+  "title": "Harmonogram ze słońcem",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Nowy harmonogram",
+        "description": "Godziny, słońce i encje ustawisz potem na karcie.",
+        "data": { "name": "Nazwa", "copy_from": "Skopiuj godziny z pomocnika (opcjonalnie)" }
+      }
+    },
+    "error": { "copy_failed": "Nie udało się odczytać godzin z tego pomocnika." }
+  }
+}

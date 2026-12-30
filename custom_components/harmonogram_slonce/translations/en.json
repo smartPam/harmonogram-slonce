@@ -1,0 +1,13 @@
+{
+  "title": "Schedule with sun",
+  "config": {
+    "step": {
+      "user": {
+        "title": "New schedule",
+        "description": "Set the hours, the sun and the entities on the card afterwards.",
+        "data": { "name": "Name", "copy_from": "Copy hours from a helper (optional)" }
+      }
+    },
+    "error": { "copy_failed": "Could not read the hours from this helper." }
+  }
+}

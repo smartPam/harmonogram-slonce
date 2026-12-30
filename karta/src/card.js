@@ -1,0 +1,425 @@
+import { LitElement, html, svg, css, nothing } from 'lit';
+import { DAY, SHORT, FULL, two, fmt, cut, planned, lit, describe, bounds, local, when, ago, chosen } from './logic.js';
+
+const DOMAIN = 'harmonogram_slonce';
+const DOMAINS = ['light', 'switch', 'fan', 'input_boolean', 'group'];
+const HOURS = Array.from({ length: 24 }, (_, i) => i);
+const MINUTES = Array.from({ length: 12 }, (_, i) => i * 5);
+const pct = (m) => (m / DAY) * 100 + '%';
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const degrees = (n) => (n < 0 ? '−' : n > 0 ? '+' : '') + Math.abs(n).toFixed(1).replace('.', ',') + '°';
+const offset = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n) + ' min';
+const isSchedule = (s) => s.entity_id.startsWith('switch.') && Array.isArray(s.attributes.sun_days) && Array.isArray(s.attributes.week);
+const CROSS = html`<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>`;
+
+class HarmonogramCard extends LitElement {
+  static properties = {
+    hass: { attribute: false },
+    _config: { state: true }, _day: { state: true }, _draft: { state: true }, _tip: { state: true }, _undo: { state: true },
+    _copy: { state: true }, _open: { state: true }, _picker: { state: true }, _query: { state: true }, _error: { state: true }, _tick: { state: true },
+  };
+
+  constructor() {
+    super();
+    this._draft = null; this._day = null; this._tip = null; this._undo = null; this._copy = null;
+    this._open = false; this._picker = false; this._query = ''; this._error = ''; this._tick = 0;
+  }
+
+  static getStubConfig(hass) {
+    const found = Object.values(hass.states).find(isSchedule);
+    return { entity: found ? found.entity_id : '' };
+  }
+
+  static getConfigForm() {
+    const labels = { entity: 'Harmonogram', name: 'Nazwa (opcjonalnie)', color: 'Kolor pasków' };
+    return {
+      schema: [
+        { name: 'entity', required: true, selector: { entity: { integration: DOMAIN, domain: 'switch' } } },
+        { name: 'name', selector: { text: {} } },
+        { name: 'color', selector: { color_rgb: {} } },
+      ],
+      computeLabel: (item) => labels[item.name],
+    };
+  }
+
+  setConfig(config) { this._config = config || {}; }
+  getCardSize() { return 12; }
+  getGridOptions() { return { columns: 12, min_columns: 6, rows: 'auto' }; }
+
+  connectedCallback() {
+    super.connectedCallback();
+    this._clock = setInterval(() => { this._tick += 1; }, 30000);
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    clearInterval(this._clock);
+    if (this._queue) this._send();
+  }
+
+  shouldUpdate(changed) {
+    if (changed.size > 1 || !changed.has('hass') || this._picker) return true;
+    const old = changed.get('hass');
+    if (!old || !this._state) return true;
+    const ids = [this._config.entity, 'sun.sun', ...this._state.attributes.entities];
+    return ids.some((id) => old.states[id] !== this.hass.states[id]);
+  }
+
+  get _state() {
+    const s = this.hass?.states[this._config?.entity];
+    return s && isSchedule(s) ? s : null;
+  }
+
+  // Zmiana widać od razu, a do Home Assistant idzie po krótkiej chwili.
+  _change(changes, { delay = 0, undo = null } = {}) {
+    this._draft = { ...this._draft, ...changes };
+    this._queue = { ...this._queue, ...changes };
+    this._undo = undo;
+    clearTimeout(this._timer);
+    this._timer = setTimeout(() => this._send(), delay);
+  }
+
+  async _send() {
+    clearTimeout(this._timer);
+    const changes = this._queue;
+    this._queue = null;
+    if (!changes) return;
+    try {
+      await this.hass.callWS({ type: DOMAIN + '/update', entity_id: this._config.entity, changes });
+      this._error = '';
+    } catch (err) {
+      this._error = 'Nie udało się zapisać: ' + (err?.message || 'brak połączenia');
+    }
+    setTimeout(() => { if (!this._queue && !this._drag) this._draft = null; }, 300);
+  }
+
+  _setWeek(fn, options) {
+    const { week } = this._view;
+    this._change({ week: week.map((w, i) => (i === this._selected ? fn(w) : w)) }, options);
+  }
+
+  get _view() { return { ...this._state.attributes, ...this._draft }; }
+
+  render() {
+    if (!this.hass || !this._config) return nothing;
+    if (!this._state) {
+      return html`<ha-card><div class="empty">${this._config.entity
+        ? 'Harmonogram „' + this._config.entity + '” nie jest dostępny.'
+        : 'Wybierz harmonogram w ustawieniach karty. Nowy dodasz w Ustawienia → Urządzenia oraz usługi → Dodaj integrację → Harmonogram ze słońcem.'}</div></ha-card>`;
+    }
+    const v = this._view, zone = this.hass.config.time_zone;
+    this._now = new Date();
+    this._today = local(this._now, zone);
+    this._selected = this._day ?? this._today.weekday;
+    const rgb = this._config.color;
+    const color = Array.isArray(rgb) ? `rgb(${rgb.map(Number).join(',')})` : '#ffc933';
+    return html`<ha-card style="--bar: ${color}">
+      ${this._header(v, zone)}
+      <div class="columns">
+        <div class="column">${this._sky(v)}${this._chart(v)}</div>
+        <div class="column">${this._hours(v)}${this._force(v, zone)}${this._sun(v)}${this._entities(v)}
+          ${this._error ? html`<div class="toast" role="alert"><span>${this._error}</span></div>` : nothing}
+          ${this._undo ? html`<div class="toast" role="status"><span>${this._undo.text}</span><button @click=${this._doUndo}>Cofnij</button></div>` : nothing}
+        </div>
+      </div>
+    </ha-card>`;
+  }
+
+  _until(iso, zone, prefix) {
+    const w = when(iso, this._now, zone);
+    return (w.day ? w.day + ' ' : '') + prefix + w.time;
+  }
+
+  _header(v, zone) {
+    const enabled = this._state.state === 'on';
+    const on = v.entities.some((e) => this.hass.states[e]?.state === 'on');
+    const next = v.next_change;
+    let text;
+    if (!v.entities.length) text = 'Dodaj encje, którymi ma sterować';
+    else if (v.force.state !== 'auto') {
+      text = (v.force.state === 'on' ? 'Włączone' : 'Wyłączone') + ' ręcznie ' + (v.force.mode === 'change' && v.force.until ? 'do zmiany (' + this._until(v.force.until, zone, '') + ')' : 'do odwołania');
+    } else if (!enabled) text = 'Automatyka wyłączona';
+    else if (v.schedule_on) text = (on ? 'Świecą, zgasną ' : 'Zgaszone ręcznie, zmiana ') + (next ? this._until(next, zone, 'o ') : '');
+    else text = next ? 'Zapalą się ' + this._until(next, zone, 'o ') : 'Brak zaplanowanego świecenia';
+    return html`<div class="head">
+      <span class="round ${on ? 'on' : ''}"><ha-icon icon="mdi:lightbulb"></ha-icon></span>
+      <div class="grow"><div class="title">${this._config.name || this._state.attributes.friendly_name}</div><div class="sub">${text}</div></div>
+      <button class="toggle ${enabled ? 'on' : ''}" role="switch" aria-checked=${enabled} aria-label="Automatyka"
+        @click=${() => this.hass.callService('switch', enabled ? 'turn_off' : 'turn_on', { entity_id: this._config.entity })}><span><i></i></span></button>
+    </div>`;
+  }
+
+  _sky(v) {
+    const day = v.sun_days[this._today.weekday], { rise, set } = day;
+    const elevation = this.hass.states['sun.sun']?.attributes.elevation;
+    const noon = rise !== null && set !== null ? (rise + set) / 2 : 720;
+    const x = (m) => (m / DAY) * 400, y = (m) => 54 - 44 * Math.cos(((m - noon) / DAY) * 2 * Math.PI);
+    const level = rise !== null ? y(rise) : 54, r = rise ?? 0, s = set ?? 0;
+    const line = (a, b) => { const p = []; for (let m = a; m < b; m += 10) p.push(m); p.push(b); return p.map((m) => x(m).toFixed(1) + ' ' + y(m).toFixed(1)).join('L'); };
+    const area = (a, b) => (b > a ? `M${x(a)} ${level}L${line(a, b)}L${x(b)} ${level}Z` : '');
+    const now = this._today.minute, up = now >= r && now < s;
+    return html`<div class="sky">
+      <div class="times"><div>Wschód<b>${fmt(rise)}</b></div><div>Słońce teraz<b>${typeof elevation === 'number' ? degrees(elevation) : '—'}</b></div><div>Zachód<b>${fmt(set)}</b></div></div>
+      <svg viewBox="0 0 400 104" role="img" aria-label="Wschód ${fmt(rise)}, zachód ${fmt(set)}">
+        ${svg`<path class="night" d=${area(0, r) + area(s, DAY)}></path><path class="day" d=${area(r, s)}></path>
+        <path class="curve" d=${'M' + line(0, DAY)}></path><path class="horizon" d=${`M0 ${level}H400`}></path>
+        <circle class=${up ? 'up' : 'down'} cx=${x(now)} cy=${y(now)} r="9"></circle>`}
+      </svg></div>`;
+  }
+
+  _bars(v, d) {
+    const on = lit(v.week, v.sun_days, d);
+    return planned(v.week, d).map((p) => {
+      const at = (m) => ((m - p[0]) / (p[1] - p[0])) * 100 + '%', stops = [];
+      let pos = p[0];
+      for (const x of cut(on, [p])) { stops.push(`var(--dim) ${at(pos)} ${at(x[0])}`, `var(--bar) ${at(x[0])} ${at(x[1])}`); pos = x[1]; }
+      stops.push(`var(--dim) ${at(pos)} 100%`);
+      return html`<span class="bar" style="left: ${pct(p[0])}; width: ${pct(p[1] - p[0])}; background: linear-gradient(90deg, ${stops.join(', ')})"></span>`;
+    });
+  }
+
+  _chart(v) {
+    return html`<div class="chart">
+      ${SHORT.map((short, d) => {
+        const selected = d === this._selected, label = FULL[d] + ', ' + describe(v.week, v.sun_days, d).toLowerCase();
+        const chip = html`<span class="chip ${d === this._today.weekday ? 'today' : ''}">${short}</span>`;
+        const inside = html`${this._bars(v, d)}${d === this._today.weekday ? html`<span class="now" style="left: ${pct(this._today.minute)}"></span>` : nothing}`;
+        return selected
+          ? html`<div class="row selected" role="group" aria-label=${label}>${chip}<span class="track">${inside}${v.week[d].flatMap((_, i) => [this._handle(v, i, 0), this._handle(v, i, 1)])}${this._bubble(v)}</span></div>`
+          : html`<button class="row" aria-label=${label} @click=${() => { this._day = d; this._copy = null; this._undo = null; this._tip = null; }}>${chip}<span class="track">${inside}</span></button>`;
+      })}
+      <div class="axis" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
+      <div class="legend"><span><i class="lit"></i>świecą</span><span><i class="dim"></i>jasno, nie świecą</span><span><i class="line"></i>teraz</span></div>
+      <div class="note">Dotknij dnia, a potem przesuń linie &lt; &gt; albo wybierz godziny w polach.</div>
+    </div>`;
+  }
+
+  _handle(v, i, k) {
+    const b = bounds(v.week[this._selected], i, k);
+    const put = (m, delay) => {
+      const n = clamp(Math.round(m / 5) * 5, b.min, b.max) % DAY;
+      const day = this._selected, week = this._view.week.map((w, d) => (d !== day ? w : w.map((o, j) => (j !== i ? o : k ? [o[0], n] : [n, o[1]]))));
+      this._tip = { i, k };
+      if (delay === null) this._draft = { ...this._draft, week }; else this._change({ week }, { delay });
+    };
+    const down = (e) => {
+      if (e.button) return;
+      e.preventDefault();
+      e.currentTarget.focus({ preventScroll: true });
+      e.currentTarget.setPointerCapture(e.pointerId);
+      this._drag = { x: e.clientX, v: b.v, start: b.v, width: e.currentTarget.parentElement.getBoundingClientRect().width };
+      this._tip = { i, k };
+    };
+    const move = (e) => { if (this._drag) put(this._drag.v + ((e.clientX - this._drag.x) / this._drag.width) * DAY, null); };
+    const up = () => {
+      if (!this._drag) return;
+      const moved = b.v !== this._drag.start;
+      this._drag = null;
+      this._tip = null;
+      if (moved) this._change({ week: this._view.week });
+    };
+    const key = (e) => {
+      const by = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageDown: -60, PageUp: 60 }[e.key];
+      if (by) { e.preventDefault(); e.stopPropagation(); put(b.v + by, 700); }
+    };
+    return html`<button class="handle ${k ? 'end' : 'start'}" role="slider" aria-label=${k ? 'Wyłącz o' : 'Włącz o'} aria-valuemin=${b.min} aria-valuemax=${b.max} aria-valuenow=${b.v} aria-valuetext=${fmt(b.v)}
+      style="left: ${pct(Math.min(b.v, DAY))}" @pointerdown=${down} @pointermove=${move} @pointerup=${up} @pointercancel=${up} @keydown=${key}
+      @focus=${() => { this._tip = { i, k }; }} @blur=${() => { if (!this._drag) this._tip = null; }}>
+      <svg aria-hidden="true" width="20" height="40" viewBox="0 0 20 40">${['halo', 'mark'].map((c) => svg`<path class=${c} d="M10 2V38M6 16L2 20L6 24M14 16L18 20L14 24"></path>`)}</svg></button>`;
+  }
+
+  _bubble(v) {
+    const t = this._tip, list = v.week[this._selected];
+    if (!t || !list[t.i]) return nothing;
+    const { v: value } = bounds(list, t.i, t.k);
+    return html`<span class="bubble" aria-hidden="true" style="left: ${clamp((Math.min(value, DAY) / DAY) * 100, 6, 88)}%">${fmt(value)}${value > DAY ? ' jutro' : ''}</span>`;
+  }
+
+  _hours(v) {
+    const d = this._selected, list = v.week[d];
+    const select = (i, k, part) => {
+      const value = list[i][k], now = part ? value % 60 : Math.floor(value / 60);
+      const options = part ? (MINUTES.includes(now) ? MINUTES : MINUTES.concat(now).sort((a, b) => a - b)) : HOURS;
+      const pick = (e) => { const n = +e.target.value; this._setWeek((w) => w.map((o, j) => { if (j !== i) return o; const c = o.slice(); c[k] = part ? Math.floor(o[k] / 60) * 60 + n : n * 60 + (o[k] % 60); return c; })); };
+      return html`<select class=${part ? 'min' : 'hour'} aria-label="${k ? 'Wyłącz' : 'Włącz'}, ${part ? 'minuty' : 'godzina'}" @change=${pick}>${options.map((o) => html`<option value=${o} .selected=${o === now}>${two(o)}</option>`)}</select>`;
+    };
+    return html`<section>
+      <h3>${FULL[d]}</h3><div class="text">${describe(v.week, v.sun_days, d)}</div>
+      ${list.map((r, i) => {
+        const over = r[1] <= r[0], parts = over ? [[r[0], DAY]] : [r];
+        const dark = cut(parts, v.sun_days[d].night).length || (over && cut([[0, r[1]]], v.sun_days[(d + 1) % 7].night).length);
+        const note = r[0] === r[1] ? 'Ustaw różne godziny włączenia i wyłączenia.' : !dark ? 'Jest wtedy jasno, więc lampy się nie zapalą.' : over && r[1] > 0 ? 'Wyłączy się następnego dnia.' : '';
+        return html`<div class="range"><div class="field">${select(i, 0, 0)}<span>:</span>${select(i, 0, 1)}</div><span class="soft">do</span><div class="field">${select(i, 1, 0)}<span>:</span>${select(i, 1, 1)}</div>
+          <button class="icon" aria-label="Usuń godziny" @click=${() => this._setWeek((w) => w.filter((_, j) => j !== i), { undo: { text: 'Usunięto godziny', changes: { week: v.week } } })}>${CROSS}</button></div>
+          ${note ? html`<div class="note ${dark ? '' : 'warn'}">${note}</div>` : nothing}`;
+      })}
+      <div class="pair"><button class="btn" ?disabled=${list.length >= 12} @click=${() => this._setWeek((w) => w.concat([this._free(w)]))}>Dodaj godziny</button>
+        <button class="btn" aria-expanded=${!!this._copy} ?disabled=${!list.length && !this._copy} @click=${() => { this._copy = this._copy ? null : []; }}>Kopiuj na inne dni</button></div>
+      ${this._copy ? html`<div class="panel"><div class="days">${SHORT.map((s, i) => html`<button class="chip ${this._copy.includes(i) ? 'sel' : ''}" ?disabled=${i === d} aria-label=${FULL[i]} aria-pressed=${this._copy.includes(i)}
+          @click=${() => { this._copy = this._copy.includes(i) ? this._copy.filter((x) => x !== i) : this._copy.concat(i); }}>${s}</button>`)}</div>
+        <div class="pair"><button class="btn plain" @click=${() => { this._copy = [0, 1, 2, 3, 4, 5, 6].filter((i) => i !== d); }}>Zaznacz wszystkie</button>
+        <button class="btn main" ?disabled=${!this._copy.length} @click=${() => {
+          const to = this._copy; this._copy = null;
+          this._change({ week: v.week.map((w, i) => (to.includes(i) ? list.map((r) => r.slice()) : w)) }, { undo: { text: 'Skopiowano godziny', changes: { week: v.week } } });
+        }}>Kopiuj</button></div></div>` : nothing}
+    </section>`;
+  }
+
+  // Pierwsze wolne miejsce na nowe godziny.
+  _free(list) {
+    const ideas = [[330, 450], [1200, 1320], [960, 1080], [1320, 1410], [60, 180], [600, 720]];
+    const taken = list.flatMap((r) => (r[1] > r[0] ? [r] : [[r[0], DAY], [0, r[1]]]));
+    return ideas.find((x) => !cut([x], taken).length) || [1200, 1320];
+  }
+
+  _segments(items, extra = '') {
+    return html`<div class="segments ${extra}">${items.map((m) => html`<button class=${m.on ? 'sel ' + (m.kind || '') : ''} aria-pressed=${!!m.on} @click=${m.pick}>${m.text}</button>`)}</div>`;
+  }
+
+  _force(v, zone) {
+    const f = v.force, enabled = this._state.state === 'on', next = f.until || v.next_change;
+    const hold = f.mode === 'hold' || !enabled || !next;
+    const set = (state, mode) => () => this._change({ force: { state, mode } });
+    const note = f.state === 'auto' ? (enabled ? 'Lampami steruje harmonogram.' : 'Automatyka jest wyłączona.') : hold ? 'Tak zostanie, aż wybierzesz Automat.' : 'Potem lampami znów steruje harmonogram.';
+    return html`<section><h3>Sterowanie ręczne</h3>
+      ${this._segments([['auto', 'Automat'], ['on', 'Włącz'], ['off', 'Wyłącz']].map(([s, text]) => ({ text, on: f.state === s, kind: s === 'on' ? 'bright' : '', pick: set(s, 'change') })))}
+      ${f.state !== 'auto' && enabled && next ? this._segments([{ text: 'Do zmiany, ' + this._until(next, zone, ''), on: !hold, pick: set(f.state, 'change') }, { text: 'Do odwołania', on: hold, pick: set(f.state, 'hold') }], 'quiet') : nothing}
+      <div class="note">${note}</div></section>`;
+  }
+
+  _sun(v) {
+    const s = v.sun, angle = s.mode === 'angle', day = v.sun_days[this._selected];
+    const change = (c, delay = 700) => this._change({ sun: { ...this._view.sun, ...c } }, { delay });
+    const row = (title, at, base, words, key) => {
+      const field = angle ? 'ang_' + key : key, size = angle ? 0.5 : 5, limit = angle ? 12 : 120;
+      const diff = at === null || base === null ? null : at - base;
+      const text = diff === null ? 'brak wschodu i zachodu' : (diff === 0 ? words[2] : Math.abs(diff) + ' min ' + (diff > 0 ? words[0] : words[1])) + ' (' + fmt(base) + ')';
+      const step = (by) => () => change({ [field]: clamp(this._view.sun[field] + by, -limit, limit) });
+      return html`<div class="sunrow"><div class="grow"><div>${title} ${fmt(at)}</div><div class="note">${text}</div></div>
+        <button class="btn step" aria-label="${title}: mniej" @click=${step(-size)}>−</button><div class="value">${angle ? degrees(s[field]) : offset(s[field])}</div><button class="btn step" aria-label="${title}: więcej" @click=${step(size)}>+</button></div>`;
+    };
+    return html`<section class="tight"><div class="line"><h3>Słońce, wspólne dla&nbsp;tygodnia</h3>
+      ${this._segments([['time', 'Czas'], ['angle', 'Kąt °']].map(([mode, text]) => ({ text, on: s.mode === mode, pick: () => change({ mode }, 0) })), 'small')}</div>
+      ${row('Włącz od', day.dark_from, day.set, ['po zachodzie', 'przed zachodem', 'o zachodzie'], 'set')}
+      ${row('Wyłącz do', day.dark_to, day.rise, ['po wschodzie', 'przed wschodem', 'o wschodzie'], 'rise')}</section>`;
+  }
+
+  _name(id) { return this.hass.states[id]?.attributes.friendly_name || id; }
+
+  _entities(v) {
+    const ids = v.entities;
+    return html`<section class="tight"><h3><button class="fold" aria-expanded=${this._open} @click=${() => { this._open = !this._open; this._picker = false; }}><span class="grow">Sterowane encje</span><span class="soft">${chosen(ids.length)}</span><ha-icon icon=${this._open ? 'mdi:chevron-up' : 'mdi:chevron-down'}></ha-icon></button></h3>
+      ${this._open ? html`${ids.map((id) => {
+        const s = this.hass.states[id], gone = !s || s.state === 'unavailable', on = s?.state === 'on';
+        return html`<div class="entity"><button class="entity-main" aria-pressed=${on} ?disabled=${gone} @click=${() => this.hass.callService('homeassistant', on ? 'turn_off' : 'turn_on', { entity_id: id })}>
+            <span class="round ${on ? 'on' : ''}">${s ? html`<ha-state-icon .hass=${this.hass} .stateObj=${s}></ha-state-icon>` : html`<ha-icon icon="mdi:help"></ha-icon>`}</span>
+            <span><span class="name">${this._name(id)}</span><span class="note">${gone ? 'niedostępna' : ago(s.last_changed, this._now)}</span></span></button>
+          <button class="icon" aria-label="Usuń z harmonogramu: ${this._name(id)}" @click=${() => this._change({ entities: ids.filter((x) => x !== id) }, { undo: { text: 'Usunięto: ' + this._name(id), changes: { entities: ids } } })}>${CROSS}</button></div>`;
+      })}
+      <button class="btn" aria-expanded=${this._picker} @click=${() => { this._picker = !this._picker; this._query = ''; }}>${this._picker ? 'Zamknij listę' : 'Dodaj encję'}</button>
+      ${this._picker ? this._pick(ids) : nothing}` : nothing}</section>`;
+  }
+
+  _pick(ids) {
+    const q = this._query.trim().toLowerCase();
+    const found = Object.values(this.hass.states)
+      .filter((s) => DOMAINS.includes(s.entity_id.split('.')[0]) && !ids.includes(s.entity_id) && !isSchedule(s) && (s.entity_id + ' ' + this._name(s.entity_id)).toLowerCase().includes(q))
+      .sort((a, b) => (a.entity_id.startsWith('light.') ? 0 : 1) - (b.entity_id.startsWith('light.') ? 0 : 1) || this._name(a.entity_id).localeCompare(this._name(b.entity_id), 'pl'));
+    return html`<div class="panel"><input type="search" placeholder="Szukaj encji" aria-label="Szukaj encji" .value=${this._query} @input=${(e) => { this._query = e.target.value; }}>
+      <div class="list">${found.slice(0, 60).map((s) => html`<button @click=${() => { this._picker = false; this._change({ entities: ids.concat(s.entity_id) }); }}><span class="name">${this._name(s.entity_id)}</span><span class="note">${s.entity_id}</span></button>`)}
+      ${found.length ? nothing : html`<div class="note pad">Brak pasujących encji.</div>`}${found.length > 60 ? html`<div class="note pad">Wpisz nazwę, żeby zawęzić listę.</div>` : nothing}</div></div>`;
+  }
+
+  _doUndo() { this._change(this._undo.changes); }
+
+  static styles = css`
+    :host { display: block; --ink: var(--primary-text-color, #212121); --soft: var(--secondary-text-color, #727272); --acc: var(--primary-color, #03a9f4); --onacc: var(--text-primary-color, #fff);
+      --fill: color-mix(in srgb, var(--ink) 9%, transparent); --fill2: color-mix(in srgb, var(--ink) 17%, transparent); --edge: var(--divider-color, #ddd); --back: var(--ha-card-background, var(--card-background-color, #fff)); }
+    ha-card { --dim: color-mix(in srgb, var(--bar) 36%, var(--back)); padding: 14px; color: var(--ink); font-size: 16px; line-height: 1.35; box-sizing: border-box; }
+    * { box-sizing: border-box; }
+    button, input, select { font: inherit; color: inherit; }
+    button { border: 0; background: none; cursor: pointer; padding: 0; }
+    button:disabled { cursor: default; opacity: .5; }
+    button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+    h3 { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.35; }
+    .empty { padding: 8px; color: var(--soft); }
+    .grow { flex: 1; min-width: 0; }
+    .soft { color: var(--soft); }
+    .note { display: block; font-size: 13px; color: var(--soft); overflow-wrap: anywhere; }
+    .note.warn { color: var(--warning-color, #b57b00); }
+    .pad { padding: 12px 4px; }
+    .text { font-size: 15px; color: var(--soft); }
+    .head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+    .title { font-size: 18px; font-weight: 500; }
+    .sub { font-size: 14px; color: var(--soft); }
+    .round { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--fill); color: var(--soft); --mdc-icon-size: 22px; }
+    .round.on { background: color-mix(in srgb, var(--bar) 26%, transparent); color: var(--state-light-active-color, var(--bar)); }
+    .toggle { flex: none; width: 56px; height: 44px; display: grid; place-items: center; }
+    .toggle span { width: 52px; height: 30px; border-radius: 15px; padding: 3px; background: var(--disabled-color, #888); display: flex; }
+    .toggle i { width: 24px; height: 24px; border-radius: 50%; background: #fff; }
+    .toggle.on span { background: var(--acc); justify-content: flex-end; }
+    .columns { display: flex; flex-wrap: wrap; gap: 18px 32px; }
+    .column { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 18px; }
+    .times { display: grid; grid-template-columns: 1fr auto 1fr; font-size: 13px; color: var(--soft); }
+    .times div:nth-child(2) { text-align: center; } .times div:nth-child(3) { text-align: right; }
+    .times b { display: block; font-size: 18px; font-weight: 400; color: var(--ink); }
+    .sky svg { display: block; width: 100%; height: auto; overflow: visible; }
+    .night { fill: color-mix(in srgb, #3d5a99 42%, var(--back)); } .day { fill: #5b9fd6; }
+    .curve { fill: none; stroke: #7f9cc0; stroke-width: 2; } .horizon { stroke: var(--soft); stroke-width: 1.5; }
+    circle { stroke: var(--bar); stroke-width: 2.5; } circle.up { fill: var(--bar); } circle.down { fill: var(--dim); }
+    .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 44px; padding: 0 6px 0 0; border-radius: 10px; }
+    .row.selected { height: 52px; background: color-mix(in srgb, var(--acc) 16%, transparent); }
+    .chip { flex: none; width: 36px; height: 32px; border-radius: 8px; display: grid; place-items: center; font-size: 15px; font-weight: 500; background: var(--fill); }
+    .chip.today { color: var(--acc); }
+    .selected .chip, .chip.sel { background: var(--acc); color: var(--onacc); }
+    .track { flex: 1; min-width: 0; position: relative; height: 28px; border-radius: 6px; background: var(--fill); }
+    .bar { position: absolute; top: 0; bottom: 0; border-radius: 6px; }
+    .now { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--error-color, #ff5a4d); }
+    .handle { position: absolute; top: -10px; width: 32px; height: 48px; touch-action: none; cursor: ew-resize; z-index: 1; }
+    .handle:focus-visible { outline: none; }
+    .handle.start { margin-left: -26px; } .handle.end { margin-left: -6px; }
+    .handle svg { position: absolute; top: 4px; left: 16px; } .handle.end svg { left: -4px; }
+    .handle path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .halo { stroke: var(--back); stroke-width: 4; } .mark { stroke: var(--ink); stroke-width: 1.5; }
+    .bubble { position: absolute; bottom: 42px; transform: translateX(-50%); padding: 5px 10px; border-radius: 8px; background: var(--ink); color: var(--back); font-size: 17px; font-weight: 700; white-space: nowrap; pointer-events: none; z-index: 2; }
+    .axis { display: flex; justify-content: space-between; padding: 4px 6px 0 44px; font-size: 13px; color: var(--soft); }
+    .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 4px; font-size: 13px; color: var(--soft); }
+    .legend span { display: flex; align-items: center; gap: 6px; } .legend i { width: 14px; height: 14px; border-radius: 3px; }
+    .legend .lit { background: var(--bar); } .legend .dim { background: var(--dim); } .legend .line { width: 2px; border-radius: 0; background: var(--error-color, #ff5a4d); }
+    section { display: flex; flex-direction: column; gap: 8px; } section.tight { gap: 4px; }
+    .range { display: flex; align-items: center; gap: 8px; }
+    .field { flex: 1; min-width: 0; height: 38px; display: flex; align-items: center; border: 1px solid var(--edge); border-radius: 10px; background: var(--fill); font-size: 18px; }
+    select { flex: 1; min-width: 0; height: 36px; padding: 0 6px; border: 0; border-radius: 10px; background: transparent; appearance: none; cursor: pointer; }
+    option { background: var(--card-background-color, #fff); color: var(--ink); }
+    .hour { text-align: right; text-align-last: right; } .min { text-align: left; text-align-last: left; }
+    .icon { flex: none; width: 40px; height: 40px; display: grid; place-items: center; color: var(--soft); }
+    .pair { display: flex; gap: 8px; } .pair > * { flex: 1; }
+    .btn { min-height: 36px; padding: 4px 8px; border-radius: 10px; background: var(--fill); color: var(--acc); font-size: 15px; font-weight: 500; }
+    .btn.plain { background: none; } .btn.main { background: var(--acc); color: var(--onacc); }
+    .btn.step { flex: none; width: 44px; padding: 0; color: var(--ink); font-size: 22px; line-height: 1; }
+    .panel { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; background: var(--fill); }
+    .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; } .days .chip { width: auto; height: 36px; }
+    .segments { display: flex; padding: 2px; border-radius: 10px; background: var(--fill); }
+    .segments button { flex: 1; min-width: 0; min-height: 34px; padding: 0 6px; border-radius: 8px; font-size: 15px; font-weight: 500; }
+    .segments.small { flex: none; } .segments.small button { min-width: 62px; }
+    .segments .sel { background: var(--acc); color: var(--onacc); } .segments .bright { background: var(--bar); color: #1c1c1c; }
+    .segments.quiet .sel { background: var(--fill2); color: var(--ink); }
+    .line { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .sunrow { display: flex; align-items: center; gap: 4px; min-height: 46px; font-size: 15px; }
+    .value { flex: none; width: 66px; text-align: center; font-size: 16px; font-weight: 500; }
+    .fold { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; text-align: left; font-weight: 500; } .fold .soft { font-size: 15px; font-weight: 400; }
+    .entity { display: flex; align-items: center; }
+    .entity-main { flex: 1; min-width: 0; min-height: 50px; display: flex; align-items: center; gap: 12px; text-align: left; } .entity-main > span:last-child { min-width: 0; }
+    .name { display: block; font-size: 15px; font-weight: 500; }
+    input { height: 40px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 10px; background: var(--back); font-size: 16px; }
+    .list { max-height: 260px; overflow-y: auto; } .list button { display: block; width: 100%; min-height: 48px; padding: 4px; text-align: left; }
+    .toast { position: sticky; bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 4px 6px 4px 14px; border-radius: 10px; background: var(--ink); color: var(--back); font-size: 15px; z-index: 3; }
+    .toast button { min-height: 40px; padding: 0 12px; font-weight: 700; }
+  `;
+}
+
+if (!customElements.get('harmonogram-card')) {
+  customElements.define('harmonogram-card', HarmonogramCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: 'harmonogram-card', name: 'Harmonogram ze słońcem', description: 'Godziny, słońce, sterowanie ręczne i encje w jednym oknie.', preview: false });
+}
