@@ -1,3 +1,5 @@
+<img src="custom_components/harmonogram_slonce/brand/icon.png" width="96" alt="">
+
 # Harmonogram ze słońcem
 
 **Polski** | [English](README.en.md)

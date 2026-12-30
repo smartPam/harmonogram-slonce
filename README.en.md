@@ -1,3 +1,5 @@
+<img src="custom_components/harmonogram_slonce/brand/icon.png" width="96" alt="">
+
 # Schedule with sun
 
 [Polski](README.md) | **English**
