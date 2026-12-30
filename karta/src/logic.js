@@ -1,7 +1,5 @@
 // Obliczenia do rysowania. O przełączaniu decyduje integracja, nie karta.
 export const DAY = 1440;
-export const SHORT = ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'];
-export const FULL = ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota', 'Niedziela'];
 
 export const two = (n) => String(n).padStart(2, '0');
 export const mod = (m, n) => ((m % n) + n) % n;
@@ -35,14 +33,14 @@ export function planned(week, d) {
 
 export const lit = (week, days, d) => cut(planned(week, d), days[d].night);
 
-export function describe(week, days, d) {
+export function describe(week, days, d, txt) {
   const prev = lit(week, days, (d + 6) % 7), next = lit(week, days, (d + 1) % 7), out = [];
   for (const x of lit(week, days, d)) {
     if (x[0] === 0 && prev.some((p) => p[1] === DAY)) continue; // opisane w poprzednim dniu
     const n = x[1] === DAY && next.find((p) => p[0] === 0);
     out.push(fmt(x[0]) + '–' + (n ? fmt(n[1]) : x[1] === DAY ? '24:00' : fmt(x[1])));
   }
-  return out.length ? 'Świecą ' + out.join(' i ') : 'Lampy się nie zapalą';
+  return out.length ? txt.litAt + out.join(txt.and) : txt.neverLit;
 }
 
 // Granice przesuwania jednego końca przedziału, bez wchodzenia na sąsiednie.
@@ -62,22 +60,15 @@ export function local(date, zone) {
   return { day, minute: p.hour * 60 + p.minute, weekday: mod(day + 3, 7) };
 }
 
-export function when(iso, now, zone) {
+export function when(iso, now, zone, txt) {
   const t = local(new Date(iso), zone), n = local(now, zone), diff = t.day - n.day;
-  return { time: fmt(t.minute), day: diff <= 0 ? '' : diff === 1 ? 'jutro' : SHORT[t.weekday] };
+  return { time: fmt(t.minute), day: diff <= 0 ? '' : diff === 1 ? txt.tomorrow : txt.short[t.weekday] };
 }
 
-export function ago(iso, now) {
+export function ago(iso, now, txt) {
   const m = Math.floor((now - new Date(iso)) / 6e4);
-  if (m < 1) return 'przed chwilą';
-  if (m < 60) return m + ' min temu';
-  if (m < 1440) return Math.floor(m / 60) + ' godz. temu';
-  const d = Math.floor(m / 1440);
-  return d === 1 ? 'wczoraj' : d + ' dni temu';
-}
-
-export function chosen(n) {
-  if (n === 1) return '1 wybrana';
-  const few = n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14);
-  return n + (few ? ' wybrane' : ' wybranych');
+  if (m < 1) return txt.now;
+  if (m < 60) return txt.minutes(m);
+  if (m < 1440) return txt.hours(Math.floor(m / 60));
+  return txt.days(Math.floor(m / 1440));
 }

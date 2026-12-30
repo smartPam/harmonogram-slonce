@@ -90,7 +90,7 @@ def websocket_update(
     """Zapisz zmiany z karty."""
     entity_id = msg["entity_id"]
     if not connection.user.permissions.check_entity(entity_id, POLICY_CONTROL):
-        connection.send_error(msg["id"], "unauthorized", "Brak uprawnień")
+        connection.send_error(msg["id"], "unauthorized", "Unauthorized")
         return
     registered = er.async_get(hass).async_get(entity_id)
     entry = (
@@ -99,7 +99,7 @@ def websocket_update(
         else None
     )
     if entry is None or entry.state is not ConfigEntryState.LOADED:
-        connection.send_error(msg["id"], "not_found", "Nie ma takiego harmonogramu")
+        connection.send_error(msg["id"], "not_found", "Schedule not found")
         return
     entry.runtime_data.async_change(msg["changes"], connection.context(msg))
     connection.send_result(msg["id"])

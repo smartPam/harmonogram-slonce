@@ -1,5 +1,7 @@
 # Harmonogram ze słońcem
 
+**Polski** | [English](README.en.md)
+
 Integracja Home Assistant z własną kartą. Jedna karta zamiast łańcucha: harmonogram, pomocnik, automatyzacja.
 
 - dowolne godziny dla każdego dnia tygodnia, także przez północ,
@@ -19,6 +21,10 @@ Potem:
 2. Odśwież przeglądarkę, na dashboardzie wybierz **Dodaj kartę → Harmonogram ze słońcem** i dodaj encje na karcie.
 
 Karty nie trzeba dodawać do zasobów. Każdy kolejny harmonogram to kolejne dodanie integracji.
+
+## Język
+
+Polski i angielski. Karta używa języka z profilu użytkownika w Home Assistant. Przy innym języku pokazuje teksty po angielsku. Teksty karty: `karta/src/i18n.js`, teksty integracji: `custom_components/harmonogram_slonce/translations/`.
 
 ## Kiedy wysyłane są polecenia
 

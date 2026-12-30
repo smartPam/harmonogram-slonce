@@ -1,5 +1,6 @@
 import { LitElement, html, svg, css, nothing } from 'lit';
-import { DAY, SHORT, FULL, two, fmt, cut, planned, lit, describe, bounds, local, when, ago, chosen } from './logic.js';
+import { DAY, two, fmt, cut, planned, lit, describe, bounds, local, when, ago } from './logic.js';
+import { texts, pageTexts } from './i18n.js';
 
 const DOMAIN = 'harmonogram_slonce';
 const DOMAINS = ['light', 'switch', 'fan', 'input_boolean', 'group'];
@@ -7,7 +8,7 @@ const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const MINUTES = Array.from({ length: 12 }, (_, i) => i * 5);
 const pct = (m) => (m / DAY) * 100 + '%';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const degrees = (n) => (n < 0 ? '−' : n > 0 ? '+' : '') + Math.abs(n).toFixed(1).replace('.', ',') + '°';
+const degrees = (n, comma) => (n < 0 ? '−' : n > 0 ? '+' : '') + Math.abs(n).toFixed(1).replace('.', comma) + '°';
 const offset = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n) + ' min';
 const isSchedule = (s) => s.entity_id.startsWith('switch.') && Array.isArray(s.attributes.sun_days) && Array.isArray(s.attributes.week);
 const CROSS = html`<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>`;
@@ -31,7 +32,7 @@ class HarmonogramCard extends LitElement {
   }
 
   static getConfigForm() {
-    const labels = { entity: 'Harmonogram', name: 'Nazwa (opcjonalnie)', color: 'Kolor pasków' };
+    const txt = pageTexts(), labels = { entity: txt.schedule, name: txt.name, color: txt.color };
     return {
       schema: [
         { name: 'entity', required: true, selector: { entity: { integration: DOMAIN, domain: 'switch' } } },
@@ -88,7 +89,7 @@ class HarmonogramCard extends LitElement {
       await this.hass.callWS({ type: DOMAIN + '/update', entity_id: this._config.entity, changes });
       this._error = '';
     } catch (err) {
-      this._error = 'Nie udało się zapisać: ' + (err?.message || 'brak połączenia');
+      this._error = this._txt.saveError + (err?.message || this._txt.noConnection);
     }
     setTimeout(() => { if (!this._queue && !this._drag) this._draft = null; }, 300);
   }
@@ -98,14 +99,16 @@ class HarmonogramCard extends LitElement {
     this._change({ week: week.map((w, i) => (i === this._selected ? fn(w) : w)) }, options);
   }
 
+  get _txt() { return texts(this.hass?.locale?.language || this.hass?.language); }
+
   get _view() { return { ...this._state.attributes, ...this._draft }; }
 
   render() {
     if (!this.hass || !this._config) return nothing;
     if (!this._state) {
       return html`<ha-card><div class="empty">${this._config.entity
-        ? 'Harmonogram „' + this._config.entity + '” nie jest dostępny.'
-        : 'Wybierz harmonogram w ustawieniach karty. Nowy dodasz w Ustawienia → Urządzenia oraz usługi → Dodaj integrację → Harmonogram ze słońcem.'}</div></ha-card>`;
+        ? this._txt.missing(this._config.entity)
+        : this._txt.choose}</div></ha-card>`;
     }
     const v = this._view, zone = this.hass.config.time_zone;
     this._now = new Date();
@@ -119,14 +122,14 @@ class HarmonogramCard extends LitElement {
         <div class="column">${this._sky(v)}${this._chart(v)}</div>
         <div class="column">${this._hours(v)}${this._force(v, zone)}${this._sun(v)}${this._entities(v)}
           ${this._error ? html`<div class="toast" role="alert"><span>${this._error}</span></div>` : nothing}
-          ${this._undo ? html`<div class="toast" role="status"><span>${this._undo.text}</span><button @click=${this._doUndo}>Cofnij</button></div>` : nothing}
+          ${this._undo ? html`<div class="toast" role="status"><span>${this._undo.text}</span><button @click=${this._doUndo}>${this._txt.undo}</button></div>` : nothing}
         </div>
       </div>
     </ha-card>`;
   }
 
   _until(iso, zone, prefix) {
-    const w = when(iso, this._now, zone);
+    const w = when(iso, this._now, zone, this._txt);
     return (w.day ? w.day + ' ' : '') + prefix + w.time;
   }
 
@@ -135,16 +138,16 @@ class HarmonogramCard extends LitElement {
     const on = v.entities.some((e) => this.hass.states[e]?.state === 'on');
     const next = v.next_change;
     let text;
-    if (!v.entities.length) text = 'Dodaj encje, którymi ma sterować';
+    if (!v.entities.length) text = this._txt.addEntities;
     else if (v.force.state !== 'auto') {
-      text = (v.force.state === 'on' ? 'Włączone' : 'Wyłączone') + ' ręcznie ' + (v.force.mode === 'change' && v.force.until ? 'do zmiany (' + this._until(v.force.until, zone, '') + ')' : 'do odwołania');
-    } else if (!enabled) text = 'Automatyka wyłączona';
-    else if (v.schedule_on) text = (on ? 'Świecą, zgasną ' : 'Zgaszone ręcznie, zmiana ') + (next ? this._until(next, zone, 'o ') : '');
-    else text = next ? 'Zapalą się ' + this._until(next, zone, 'o ') : 'Brak zaplanowanego świecenia';
+      text = this._txt.forced(v.force.state === 'on', v.force.mode === 'change' && v.force.until && this._until(v.force.until, zone, ''));
+    } else if (!enabled) text = this._txt.automationOff;
+    else if (v.schedule_on) text = (on ? this._txt.willGoOff : this._txt.manuallyOff) + (next ? this._until(next, zone, this._txt.at) : '');
+    else text = next ? this._txt.willLight + this._until(next, zone, this._txt.at) : this._txt.nothingPlanned;
     return html`<div class="head">
       <span class="round ${on ? 'on' : ''}"><ha-icon icon="mdi:lightbulb"></ha-icon></span>
       <div class="grow"><div class="title">${this._config.name || this._state.attributes.friendly_name}</div><div class="sub">${text}</div></div>
-      <button class="toggle ${enabled ? 'on' : ''}" role="switch" aria-checked=${enabled} aria-label="Automatyka"
+      <button class="toggle ${enabled ? 'on' : ''}" role="switch" aria-checked=${enabled} aria-label=${this._txt.automation}
         @click=${() => this.hass.callService('switch', enabled ? 'turn_off' : 'turn_on', { entity_id: this._config.entity })}><span><i></i></span></button>
     </div>`;
   }
@@ -159,8 +162,8 @@ class HarmonogramCard extends LitElement {
     const area = (a, b) => (b > a ? `M${x(a)} ${level}L${line(a, b)}L${x(b)} ${level}Z` : '');
     const now = this._today.minute, up = now >= r && now < s;
     return html`<div class="sky">
-      <div class="times"><div>Wschód<b>${fmt(rise)}</b></div><div>Słońce teraz<b>${typeof elevation === 'number' ? degrees(elevation) : '—'}</b></div><div>Zachód<b>${fmt(set)}</b></div></div>
-      <svg viewBox="0 0 400 104" role="img" aria-label="Wschód ${fmt(rise)}, zachód ${fmt(set)}">
+      <div class="times"><div>${this._txt.sunrise}<b>${fmt(rise)}</b></div><div>${this._txt.sunNow}<b>${typeof elevation === 'number' ? degrees(elevation, this._txt.comma) : '—'}</b></div><div>${this._txt.sunset}<b>${fmt(set)}</b></div></div>
+      <svg viewBox="0 0 400 104" role="img" aria-label="${this._txt.sunrise} ${fmt(rise)}, ${this._txt.sunset} ${fmt(set)}">
         ${svg`<path class="night" d=${area(0, r) + area(s, DAY)}></path><path class="day" d=${area(r, s)}></path>
         <path class="curve" d=${'M' + line(0, DAY)}></path><path class="horizon" d=${`M0 ${level}H400`}></path>
         <circle class=${up ? 'up' : 'down'} cx=${x(now)} cy=${y(now)} r="9"></circle>`}
@@ -180,8 +183,8 @@ class HarmonogramCard extends LitElement {
 
   _chart(v) {
     return html`<div class="chart">
-      ${SHORT.map((short, d) => {
-        const selected = d === this._selected, label = FULL[d] + ', ' + describe(v.week, v.sun_days, d).toLowerCase();
+      ${this._txt.short.map((short, d) => {
+        const selected = d === this._selected, label = this._txt.full[d] + ', ' + describe(v.week, v.sun_days, d, this._txt);
         const chip = html`<span class="chip ${d === this._today.weekday ? 'today' : ''}">${short}</span>`;
         const inside = html`${this._bars(v, d)}${d === this._today.weekday ? html`<span class="now" style="left: ${pct(this._today.minute)}"></span>` : nothing}`;
         return selected
@@ -189,8 +192,8 @@ class HarmonogramCard extends LitElement {
           : html`<button class="row" aria-label=${label} @click=${() => { this._day = d; this._copy = null; this._undo = null; this._tip = null; }}>${chip}<span class="track">${inside}</span></button>`;
       })}
       <div class="axis" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
-      <div class="legend"><span><i class="lit"></i>świecą</span><span><i class="dim"></i>jasno, nie świecą</span><span><i class="line"></i>teraz</span></div>
-      <div class="note">Dotknij dnia, a potem przesuń linie &lt; &gt; albo wybierz godziny w polach.</div>
+      <div class="legend"><span><i class="lit"></i>${this._txt.legendLit}</span><span><i class="dim"></i>${this._txt.legendDim}</span><span><i class="line"></i>${this._txt.legendNow}</span></div>
+      <div class="note">${this._txt.hint}</div>
     </div>`;
   }
 
@@ -222,7 +225,7 @@ class HarmonogramCard extends LitElement {
       const by = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageDown: -60, PageUp: 60 }[e.key];
       if (by) { e.preventDefault(); e.stopPropagation(); put(b.v + by, 700); }
     };
-    return html`<button class="handle ${k ? 'end' : 'start'}" role="slider" aria-label=${k ? 'Wyłącz o' : 'Włącz o'} aria-valuemin=${b.min} aria-valuemax=${b.max} aria-valuenow=${b.v} aria-valuetext=${fmt(b.v)}
+    return html`<button class="handle ${k ? 'end' : 'start'}" role="slider" aria-label=${k ? this._txt.offAt : this._txt.onAt} aria-valuemin=${b.min} aria-valuemax=${b.max} aria-valuenow=${b.v} aria-valuetext=${fmt(b.v)}
       style="left: ${pct(Math.min(b.v, DAY))}" @pointerdown=${down} @pointermove=${move} @pointerup=${up} @pointercancel=${up} @keydown=${key}
       @focus=${() => { this._tip = { i, k }; }} @blur=${() => { if (!this._drag) this._tip = null; }}>
       <svg aria-hidden="true" width="20" height="40" viewBox="0 0 20 40">${['halo', 'mark'].map((c) => svg`<path class=${c} d="M10 2V38M6 16L2 20L6 24M14 16L18 20L14 24"></path>`)}</svg></button>`;
@@ -232,7 +235,7 @@ class HarmonogramCard extends LitElement {
     const t = this._tip, list = v.week[this._selected];
     if (!t || !list[t.i]) return nothing;
     const { v: value } = bounds(list, t.i, t.k);
-    return html`<span class="bubble" aria-hidden="true" style="left: ${clamp((Math.min(value, DAY) / DAY) * 100, 6, 88)}%">${fmt(value)}${value > DAY ? ' jutro' : ''}</span>`;
+    return html`<span class="bubble" aria-hidden="true" style="left: ${clamp((Math.min(value, DAY) / DAY) * 100, 6, 88)}%">${fmt(value)}${value > DAY ? ' ' + this._txt.tomorrow : ''}</span>`;
   }
 
   _hours(v) {
@@ -241,27 +244,27 @@ class HarmonogramCard extends LitElement {
       const value = list[i][k], now = part ? value % 60 : Math.floor(value / 60);
       const options = part ? (MINUTES.includes(now) ? MINUTES : MINUTES.concat(now).sort((a, b) => a - b)) : HOURS;
       const pick = (e) => { const n = +e.target.value; this._setWeek((w) => w.map((o, j) => { if (j !== i) return o; const c = o.slice(); c[k] = part ? Math.floor(o[k] / 60) * 60 + n : n * 60 + (o[k] % 60); return c; })); };
-      return html`<select class=${part ? 'min' : 'hour'} aria-label="${k ? 'Wyłącz' : 'Włącz'}, ${part ? 'minuty' : 'godzina'}" @change=${pick}>${options.map((o) => html`<option value=${o} .selected=${o === now}>${two(o)}</option>`)}</select>`;
+      return html`<select class=${part ? 'min' : 'hour'} aria-label="${k ? this._txt.off : this._txt.on}, ${part ? this._txt.minute : this._txt.hour}" @change=${pick}>${options.map((o) => html`<option value=${o} .selected=${o === now}>${two(o)}</option>`)}</select>`;
     };
     return html`<section>
-      <h3>${FULL[d]}</h3><div class="text">${describe(v.week, v.sun_days, d)}</div>
+      <h3>${this._txt.full[d]}</h3><div class="text">${describe(v.week, v.sun_days, d, this._txt)}</div>
       ${list.map((r, i) => {
         const over = r[1] <= r[0], parts = over ? [[r[0], DAY]] : [r];
         const dark = cut(parts, v.sun_days[d].night).length || (over && cut([[0, r[1]]], v.sun_days[(d + 1) % 7].night).length);
-        const note = r[0] === r[1] ? 'Ustaw różne godziny włączenia i wyłączenia.' : !dark ? 'Jest wtedy jasno, więc lampy się nie zapalą.' : over && r[1] > 0 ? 'Wyłączy się następnego dnia.' : '';
-        return html`<div class="range"><div class="field">${select(i, 0, 0)}<span>:</span>${select(i, 0, 1)}</div><span class="soft">do</span><div class="field">${select(i, 1, 0)}<span>:</span>${select(i, 1, 1)}</div>
-          <button class="icon" aria-label="Usuń godziny" @click=${() => this._setWeek((w) => w.filter((_, j) => j !== i), { undo: { text: 'Usunięto godziny', changes: { week: v.week } } })}>${CROSS}</button></div>
+        const note = r[0] === r[1] ? this._txt.sameHours : !dark ? this._txt.bright : over && r[1] > 0 ? this._txt.nextDay : '';
+        return html`<div class="range"><div class="field">${select(i, 0, 0)}<span>:</span>${select(i, 0, 1)}</div><span class="soft">${this._txt.to}</span><div class="field">${select(i, 1, 0)}<span>:</span>${select(i, 1, 1)}</div>
+          <button class="icon" aria-label=${this._txt.removeHours} @click=${() => this._setWeek((w) => w.filter((_, j) => j !== i), { undo: { text: this._txt.removedHours, changes: { week: v.week } } })}>${CROSS}</button></div>
           ${note ? html`<div class="note ${dark ? '' : 'warn'}">${note}</div>` : nothing}`;
       })}
-      <div class="pair"><button class="btn" ?disabled=${list.length >= 12} @click=${() => this._setWeek((w) => w.concat([this._free(w)]))}>Dodaj godziny</button>
-        <button class="btn" aria-expanded=${!!this._copy} ?disabled=${!list.length && !this._copy} @click=${() => { this._copy = this._copy ? null : []; }}>Kopiuj na inne dni</button></div>
-      ${this._copy ? html`<div class="panel"><div class="days">${SHORT.map((s, i) => html`<button class="chip ${this._copy.includes(i) ? 'sel' : ''}" ?disabled=${i === d} aria-label=${FULL[i]} aria-pressed=${this._copy.includes(i)}
+      <div class="pair"><button class="btn" ?disabled=${list.length >= 12} @click=${() => this._setWeek((w) => w.concat([this._free(w)]))}>${this._txt.addHours}</button>
+        <button class="btn" aria-expanded=${!!this._copy} ?disabled=${!list.length && !this._copy} @click=${() => { this._copy = this._copy ? null : []; }}>${this._txt.copyDays}</button></div>
+      ${this._copy ? html`<div class="panel"><div class="days">${this._txt.short.map((s, i) => html`<button class="chip ${this._copy.includes(i) ? 'sel' : ''}" ?disabled=${i === d} aria-label=${this._txt.full[i]} aria-pressed=${this._copy.includes(i)}
           @click=${() => { this._copy = this._copy.includes(i) ? this._copy.filter((x) => x !== i) : this._copy.concat(i); }}>${s}</button>`)}</div>
-        <div class="pair"><button class="btn plain" @click=${() => { this._copy = [0, 1, 2, 3, 4, 5, 6].filter((i) => i !== d); }}>Zaznacz wszystkie</button>
+        <div class="pair"><button class="btn plain" @click=${() => { this._copy = [0, 1, 2, 3, 4, 5, 6].filter((i) => i !== d); }}>${this._txt.selectAll}</button>
         <button class="btn main" ?disabled=${!this._copy.length} @click=${() => {
           const to = this._copy; this._copy = null;
-          this._change({ week: v.week.map((w, i) => (to.includes(i) ? list.map((r) => r.slice()) : w)) }, { undo: { text: 'Skopiowano godziny', changes: { week: v.week } } });
-        }}>Kopiuj</button></div></div>` : nothing}
+          this._change({ week: v.week.map((w, i) => (to.includes(i) ? list.map((r) => r.slice()) : w)) }, { undo: { text: this._txt.copied, changes: { week: v.week } } });
+        }}>${this._txt.copy}</button></div></div>` : nothing}
     </section>`;
   }
 
@@ -280,10 +283,10 @@ class HarmonogramCard extends LitElement {
     const f = v.force, enabled = this._state.state === 'on', next = f.until || v.next_change;
     const hold = f.mode === 'hold' || !enabled || !next;
     const set = (state, mode) => () => this._change({ force: { state, mode } });
-    const note = f.state === 'auto' ? (enabled ? 'Lampami steruje harmonogram.' : 'Automatyka jest wyłączona.') : hold ? 'Tak zostanie, aż wybierzesz Automat.' : 'Potem lampami znów steruje harmonogram.';
-    return html`<section><h3>Sterowanie ręczne</h3>
-      ${this._segments([['auto', 'Automat'], ['on', 'Włącz'], ['off', 'Wyłącz']].map(([s, text]) => ({ text, on: f.state === s, kind: s === 'on' ? 'bright' : '', pick: set(s, 'change') })))}
-      ${f.state !== 'auto' && enabled && next ? this._segments([{ text: 'Do zmiany, ' + this._until(next, zone, ''), on: !hold, pick: set(f.state, 'change') }, { text: 'Do odwołania', on: hold, pick: set(f.state, 'hold') }], 'quiet') : nothing}
+    const note = f.state === 'auto' ? (enabled ? this._txt.noteAuto : this._txt.noteDisabled) : hold ? this._txt.noteHold : this._txt.noteChange;
+    return html`<section><h3>${this._txt.manual}</h3>
+      ${this._segments([['auto', this._txt.auto], ['on', this._txt.on], ['off', this._txt.off]].map(([s, text]) => ({ text, on: f.state === s, kind: s === 'on' ? 'bright' : '', pick: set(s, 'change') })))}
+      ${f.state !== 'auto' && enabled && next ? this._segments([{ text: this._txt.untilChange + this._until(next, zone, ''), on: !hold, pick: set(f.state, 'change') }, { text: this._txt.untilCancelled, on: hold, pick: set(f.state, 'hold') }], 'quiet') : nothing}
       <div class="note">${note}</div></section>`;
   }
 
@@ -293,30 +296,30 @@ class HarmonogramCard extends LitElement {
     const row = (title, at, base, words, key) => {
       const field = angle ? 'ang_' + key : key, size = angle ? 0.5 : 5, limit = angle ? 12 : 120;
       const diff = at === null || base === null ? null : at - base;
-      const text = diff === null ? 'brak wschodu i zachodu' : (diff === 0 ? words[2] : Math.abs(diff) + ' min ' + (diff > 0 ? words[0] : words[1])) + ' (' + fmt(base) + ')';
+      const text = diff === null ? this._txt.noSun : (diff === 0 ? words[2] : Math.abs(diff) + ' min ' + (diff > 0 ? words[0] : words[1])) + ' (' + fmt(base) + ')';
       const step = (by) => () => change({ [field]: clamp(this._view.sun[field] + by, -limit, limit) });
       return html`<div class="sunrow"><div class="grow"><div>${title} ${fmt(at)}</div><div class="note">${text}</div></div>
-        <button class="btn step" aria-label="${title}: mniej" @click=${step(-size)}>−</button><div class="value">${angle ? degrees(s[field]) : offset(s[field])}</div><button class="btn step" aria-label="${title}: więcej" @click=${step(size)}>+</button></div>`;
+        <button class="btn step" aria-label="${title}: ${this._txt.less}" @click=${step(-size)}>−</button><div class="value">${angle ? degrees(s[field], this._txt.comma) : offset(s[field])}</div><button class="btn step" aria-label="${title}: ${this._txt.more}" @click=${step(size)}>+</button></div>`;
     };
-    return html`<section class="tight"><div class="line"><h3>Słońce, wspólne dla&nbsp;tygodnia</h3>
-      ${this._segments([['time', 'Czas'], ['angle', 'Kąt °']].map(([mode, text]) => ({ text, on: s.mode === mode, pick: () => change({ mode }, 0) })), 'small')}</div>
-      ${row('Włącz od', day.dark_from, day.set, ['po zachodzie', 'przed zachodem', 'o zachodzie'], 'set')}
-      ${row('Wyłącz do', day.dark_to, day.rise, ['po wschodzie', 'przed wschodem', 'o wschodzie'], 'rise')}</section>`;
+    return html`<section class="tight"><div class="line"><h3>${this._txt.sunTitle}</h3>
+      ${this._segments([['time', this._txt.time], ['angle', this._txt.angle]].map(([mode, text]) => ({ text, on: s.mode === mode, pick: () => change({ mode }, 0) })), 'small')}</div>
+      ${row(this._txt.onFrom, day.dark_from, day.set, this._txt.setWords, 'set')}
+      ${row(this._txt.offBy, day.dark_to, day.rise, this._txt.riseWords, 'rise')}</section>`;
   }
 
   _name(id) { return this.hass.states[id]?.attributes.friendly_name || id; }
 
   _entities(v) {
     const ids = v.entities;
-    return html`<section class="tight"><h3><button class="fold" aria-expanded=${this._open} @click=${() => { this._open = !this._open; this._picker = false; }}><span class="grow">Sterowane encje</span><span class="soft">${chosen(ids.length)}</span><ha-icon icon=${this._open ? 'mdi:chevron-up' : 'mdi:chevron-down'}></ha-icon></button></h3>
+    return html`<section class="tight"><h3><button class="fold" aria-expanded=${this._open} @click=${() => { this._open = !this._open; this._picker = false; }}><span class="grow">${this._txt.entities}</span><span class="soft">${this._txt.chosen(ids.length)}</span><ha-icon icon=${this._open ? 'mdi:chevron-up' : 'mdi:chevron-down'}></ha-icon></button></h3>
       ${this._open ? html`${ids.map((id) => {
         const s = this.hass.states[id], gone = !s || s.state === 'unavailable', on = s?.state === 'on';
         return html`<div class="entity"><button class="entity-main" aria-pressed=${on} ?disabled=${gone} @click=${() => this.hass.callService('homeassistant', on ? 'turn_off' : 'turn_on', { entity_id: id })}>
             <span class="round ${on ? 'on' : ''}">${s ? html`<ha-state-icon .hass=${this.hass} .stateObj=${s}></ha-state-icon>` : html`<ha-icon icon="mdi:help"></ha-icon>`}</span>
-            <span><span class="name">${this._name(id)}</span><span class="note">${gone ? 'niedostępna' : ago(s.last_changed, this._now)}</span></span></button>
-          <button class="icon" aria-label="Usuń z harmonogramu: ${this._name(id)}" @click=${() => this._change({ entities: ids.filter((x) => x !== id) }, { undo: { text: 'Usunięto: ' + this._name(id), changes: { entities: ids } } })}>${CROSS}</button></div>`;
+            <span><span class="name">${this._name(id)}</span><span class="note">${gone ? this._txt.unavailable : ago(s.last_changed, this._now, this._txt)}</span></span></button>
+          <button class="icon" aria-label="${this._txt.remove}${this._name(id)}" @click=${() => this._change({ entities: ids.filter((x) => x !== id) }, { undo: { text: this._txt.removed + this._name(id), changes: { entities: ids } } })}>${CROSS}</button></div>`;
       })}
-      <button class="btn" aria-expanded=${this._picker} @click=${() => { this._picker = !this._picker; this._query = ''; }}>${this._picker ? 'Zamknij listę' : 'Dodaj encję'}</button>
+      <button class="btn" aria-expanded=${this._picker} @click=${() => { this._picker = !this._picker; this._query = ''; }}>${this._picker ? this._txt.closeList : this._txt.addEntity}</button>
       ${this._picker ? this._pick(ids) : nothing}` : nothing}</section>`;
   }
 
@@ -324,10 +327,10 @@ class HarmonogramCard extends LitElement {
     const q = this._query.trim().toLowerCase();
     const found = Object.values(this.hass.states)
       .filter((s) => DOMAINS.includes(s.entity_id.split('.')[0]) && !ids.includes(s.entity_id) && !isSchedule(s) && (s.entity_id + ' ' + this._name(s.entity_id)).toLowerCase().includes(q))
-      .sort((a, b) => (a.entity_id.startsWith('light.') ? 0 : 1) - (b.entity_id.startsWith('light.') ? 0 : 1) || this._name(a.entity_id).localeCompare(this._name(b.entity_id), 'pl'));
-    return html`<div class="panel"><input type="search" placeholder="Szukaj encji" aria-label="Szukaj encji" .value=${this._query} @input=${(e) => { this._query = e.target.value; }}>
+      .sort((a, b) => (a.entity_id.startsWith('light.') ? 0 : 1) - (b.entity_id.startsWith('light.') ? 0 : 1) || this._name(a.entity_id).localeCompare(this._name(b.entity_id), this._txt.code));
+    return html`<div class="panel"><input type="search" placeholder=${this._txt.search} aria-label=${this._txt.search} .value=${this._query} @input=${(e) => { this._query = e.target.value; }}>
       <div class="list">${found.slice(0, 60).map((s) => html`<button @click=${() => { this._picker = false; this._change({ entities: ids.concat(s.entity_id) }); }}><span class="name">${this._name(s.entity_id)}</span><span class="note">${s.entity_id}</span></button>`)}
-      ${found.length ? nothing : html`<div class="note pad">Brak pasujących encji.</div>`}${found.length > 60 ? html`<div class="note pad">Wpisz nazwę, żeby zawęzić listę.</div>` : nothing}</div></div>`;
+      ${found.length ? nothing : html`<div class="note pad">${this._txt.noneFound}</div>`}${found.length > 60 ? html`<div class="note pad">${this._txt.narrow}</div>` : nothing}</div></div>`;
   }
 
   _doUndo() { this._change(this._undo.changes); }
@@ -421,5 +424,5 @@ class HarmonogramCard extends LitElement {
 if (!customElements.get('harmonogram-card')) {
   customElements.define('harmonogram-card', HarmonogramCard);
   window.customCards = window.customCards || [];
-  window.customCards.push({ type: 'harmonogram-card', name: 'Harmonogram ze słońcem', description: 'Godziny, słońce, sterowanie ręczne i encje w jednym oknie.', preview: false });
+  window.customCards.push({ type: 'harmonogram-card', name: pageTexts().cardName, description: pageTexts().cardInfo, preview: false });
 }
