@@ -4,6 +4,7 @@ import { DAY, two, fmt, cut, planned, lit, describe, bounds, local, when, ago, s
 import { texts, pageTexts } from './i18n.js';
 
 const DOMAIN = 'harmonogram_slonce';
+const ICON = 'mdi:lightbulb';
 const DOMAINS = ['light', 'switch', 'fan', 'input_boolean', 'group'];
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const MINUTES = Array.from({ length: 12 }, (_, i) => i * 5);
@@ -33,11 +34,12 @@ class HarmonogramCard extends LitElement {
   }
 
   static getConfigForm() {
-    const txt = pageTexts(), labels = { entity: txt.schedule, name: txt.name, color: txt.color };
+    const txt = pageTexts(), labels = { entity: txt.schedule, name: txt.name, icon: txt.icon, color: txt.color };
     return {
       schema: [
         { name: 'entity', required: true, selector: { entity: { integration: DOMAIN, domain: 'switch' } } },
         { name: 'name', selector: { text: {} } },
+        { name: 'icon', selector: { icon: { placeholder: ICON } } },
         { name: 'color', selector: { color_rgb: {} } },
       ],
       computeLabel: (item) => labels[item.name],
@@ -189,7 +191,7 @@ class HarmonogramCard extends LitElement {
     else if (v.schedule_on) text = (on ? this._txt.willGoOff : this._txt.manuallyOff) + (next ? this._until(next, zone, this._txt.at) : '');
     else text = next ? this._txt.willLight + this._until(next, zone, this._txt.at) : this._txt.nothingPlanned;
     return html`<div class="head">
-      <span class="round ${on ? 'on' : ''}"><ha-icon icon="mdi:lightbulb"></ha-icon></span>
+      <span class="round ${on ? 'on' : ''}"><ha-icon icon=${this._config.icon || ICON}></ha-icon></span>
       <div class="grow"><div class="title">${this._config.name || this._state.attributes.friendly_name}</div><div class="sub">${text}</div></div>
       <button class="icon" aria-expanded=${!folded} aria-label=${folded ? this._txt.unfold : this._txt.fold} @click=${() => this._setFold(!folded)}><ha-icon icon=${folded ? 'mdi:chevron-down' : 'mdi:chevron-up'}></ha-icon></button>
       <button class="toggle ${enabled ? 'on' : ''}" role="switch" aria-checked=${enabled} aria-label=${this._txt.automation}
