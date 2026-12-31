@@ -13,7 +13,7 @@ Harmonogram lamp dla Home Assistant w jednej karcie: godziny na każdy dzień ty
 - **Trzy tryby:** harmonogram i słońce, tylko harmonogram albo tylko słońce.
 - **Godziny:** do 12 przedziałów na każdy dzień tygodnia, także przez północ.
 - **Słońce:** przesunięcie w minutach albo kąt w stopniach, osobno dla zachodu i wschodu.
-- **Sterowanie ręczne:** do najbliższej zmiany albo do odwołania.
+- **Sterowanie ręczne:** do końca tej strefy, do końca następnej albo do odwołania.
 - **Lampy dodawane na karcie:** encje `light`, `switch`, `fan`, `input_boolean` i `group`.
 - **Polecenia tylko przy zmianie:** nic nie jest ponawiane, także o północy.
 - **Wygląd:** własna nazwa, ikona i kolor pasków, jasny i ciemny motyw, telefon i komputer.
@@ -82,7 +82,10 @@ Ustawienia słońca są wspólne dla całego tygodnia. Godziny wschodu i zachodu
 ### Sterowanie ręczne
 
 - **Włącz** i **Wyłącz** przełączają wszystkie lampy harmonogramu.
-- **Do zmiany** trzyma ten stan do najbliższego włączenia lub wyłączenia z harmonogramu, a **Do odwołania** do chwili, gdy wybierzesz **Automat**.
+- Po kliknięciu wybierasz, jak długo ma tak zostać. Karta podpowiada godziny z harmonogramu, np. **Do 00:00**, **Do 07:30** albo **Do odwołania**, czyli do chwili, gdy wybierzesz **Automat**.
+- **Impreza do rana:** lampy mają zgasnąć o 00:00, a chcesz, żeby świeciły dalej. Kliknij **Włącz** i drugą godzinę, np. **Do 07:30**. Lampy pominą wyłączenie o północy i zgasną na końcu następnej strefy.
+- **Pominięcie strefy:** gdy lampy są zgaszone, kliknij **Wyłącz** i drugą godzinę. Najbliższa strefa zostanie pominięta.
+- Potem harmonogram sam wraca do pracy.
 - Lampę można też przełączyć zwykłym włącznikiem. Harmonogram tego nie cofa, zadziała dopiero przy następnej zmianie.
 
 ### Wyłączanie i zwijanie

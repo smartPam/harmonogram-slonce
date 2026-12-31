@@ -48,6 +48,8 @@ class ScheduleManager:
         self.data: dict[str, Any] = default_options() | deepcopy(dict(entry.options))
         self.schedule_on = False
         self.next_change: datetime | None = None
+        self.next_on: list[datetime] = []
+        self.next_off: list[datetime] = []
         self.on_update: Callable[[], None] | None = None
         self._sun: SunCalc | None = None
         self._sun_key: tuple[Any, ...] | None = None
@@ -118,7 +120,12 @@ class ScheduleManager:
         if "force" in changes:
             force = changes["force"]
             mode = force["mode"] if self.data["enabled"] else "hold"
-            self.data["force"] = {"state": force["state"], "mode": mode, "until": None}
+            self.data["force"] = {
+                "state": force["state"],
+                "mode": mode,
+                "until": None,
+                "skip": None,
+            }
             force_all = True
         elif {"source", "week", "sun"} & changes.keys():
             self.data["force"]["until"] = None  # policz koniec od nowa
@@ -170,6 +177,10 @@ class ScheduleManager:
             self.data["week"], sun, today, tz, self.data["source"]
         )
         self.schedule_on, self.next_change = engine.state_at(segments, now)
+        limit = engine.local_to_utc(today + timedelta(days=9), 0, tz)
+        if self.next_change and self.next_change >= limit:
+            self.next_change = None
+        self.next_on, self.next_off = engine.upcoming(segments, now, limit)
 
     @callback
     def _evaluate(
@@ -184,12 +195,8 @@ class ScheduleManager:
         now = max(now, dt_util.utcnow()) if now else dt_util.utcnow()
         self._calculate(now)
         force = self.data["force"]
-        if force["state"] != "auto" and force["mode"] == "change":
-            until = force["until"] and dt_util.parse_datetime(force["until"])
-            if until and now >= until:
-                force = self.data["force"] = default_options()["force"]
-            elif not until and self.next_change:
-                force["until"] = self.next_change.isoformat()
+        if force["state"] != "auto" and force["mode"] != "hold":
+            self._update_force(force, now)
 
         if self._started:
             target = self.target
@@ -203,6 +210,29 @@ class ScheduleManager:
                 self.data["pending"] = []
             self._schedule(now)
         self._save()
+
+    def _update_force(self, force: dict[str, Any], now: datetime) -> None:
+        """Pilnuj końca ręcznego sterowania.
+
+        Włączone ręcznie lampy gasną na końcu świecenia według harmonogramu,
+        a wyłączone zapalają się na jego początku.
+        """
+        until = force["until"] and dt_util.parse_datetime(force["until"])
+        skip = force.get("skip") and dt_util.parse_datetime(force["skip"])
+        if until and now >= until:
+            self.data["force"] = default_options()["force"]
+            return
+        if skip and now >= skip:  # pominięta zmiana już minęła
+            force["mode"], force["skip"] = "change", None
+        if until:
+            return
+        moments = self.next_off if force["state"] == STATE_ON else self.next_on
+        if force["mode"] == "next" and len(moments) > 1:
+            force["skip"] = moments[0].isoformat()
+            force["until"] = moments[1].isoformat()
+        elif moments:
+            force["mode"], force["skip"] = "change", None
+            force["until"] = moments[0].isoformat()
 
     @callback
     def _schedule(self, now: datetime) -> None:
@@ -329,5 +359,7 @@ class ScheduleManager:
             "target": self.target,
             "schedule_on": self.schedule_on,
             "next_change": self.next_change and self.next_change.isoformat(),
+            "next_on": [m.isoformat() for m in self.next_on],
+            "next_off": [m.isoformat() for m in self.next_off],
             "sun_days": days,
         }

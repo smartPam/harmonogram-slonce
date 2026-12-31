@@ -13,7 +13,7 @@ A light schedule for Home Assistant in one card: hours for each day of the week,
 - **Three modes:** schedule and sun, schedule only or sun only.
 - **Hours:** up to 12 ranges for each day of the week, also past midnight.
 - **Sun:** an offset in minutes or an angle in degrees, separate for sunset and sunrise.
-- **Manual control:** until the next change or until cancelled.
+- **Manual control:** until this range ends, until the next one ends or until cancelled.
 - **Lights picked on the card:** `light`, `switch`, `fan`, `input_boolean` and `group` entities.
 - **Commands only on a change:** nothing is repeated, not even at midnight.
 - **Look:** your own name, icon and bar colour, light and dark themes, phone and desktop.
@@ -82,7 +82,10 @@ The arc at the top shows the sun by day and the moon by night, with the time lef
 ### Manual control
 
 - **On** and **Off** switch all lights of the schedule.
-- **Until change** keeps that state until the schedule next turns the lights on or off, and **Until cancelled** keeps it until you choose **Auto**.
+- After the click you choose how long it should last. The card offers times from the schedule, for example **Until 00:00**, **Until 07:30** or **Until cancelled**, which means until you choose **Auto**.
+- **A party until morning:** the lights should turn off at 00:00, but you want them to stay on. Click **On** and the second time, for example **Until 07:30**. The lights skip the midnight switch-off and turn off when the next range ends.
+- **Skipping a range:** when the lights are off, click **Off** and the second time. The next range is skipped.
+- After that the schedule takes over again by itself.
 - You can also use a normal switch. The schedule does not undo it and acts only at its next change.
 
 ### Turning off and collapsing

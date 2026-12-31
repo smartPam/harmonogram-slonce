@@ -41,7 +41,7 @@ CHANGES = {
     ),
     vol.Optional("force"): {
         vol.Required("state"): vol.In(["auto", "on", "off"]),
-        vol.Optional("mode", default="change"): vol.In(["change", "hold"]),
+        vol.Optional("mode", default="change"): vol.In(["change", "next", "hold"]),
     },
 }
 

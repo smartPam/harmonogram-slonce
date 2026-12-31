@@ -154,8 +154,9 @@ async def test_force_until_change(hass, start, calls):
     assert calls[-1][1:] == ("turn_on", ["light.a", "light.b"])
     assert hass.states.get(SW).attributes["force"]["state"] == "on"
     await go("2026-12-30T20:01")
-    assert hass.states.get(SW).attributes["force"]["state"] == "auto"
     assert len(calls) == 1  # już świecą, nic nie wysyłamy
+    until = hass.states.get(SW).attributes["force"]["until"]
+    assert dt_util.parse_datetime(until) == at("2026-12-30T23:00")
     await update(force={"state": "off"})
     await go("2026-12-31T19:00", step=5)
     assert [c[1] for c in calls] == ["turn_on", "turn_off"]
@@ -342,3 +343,56 @@ async def test_old_settings_keep_both(hass, start, calls):
     await hass.async_block_till_done()
     assert hass.states.get(SW).attributes["source"] == "both"
     assert calls == []
+
+
+PARTY = every((330, 450), (900, 0))  # 5:30–7:30 i 15:00–24:00
+
+
+async def test_party_until_next_zone_ends(hass, start, calls):
+    """Impreza: lampy nie gasną o północy, tylko na końcu porannej strefy."""
+    _, update, go = await start("2026-12-30T20:41", PARTY, source="hours")
+    assert [c[1] for c in calls] == ["turn_on"]
+    await update(force={"state": "on", "mode": "next"})
+    await go("2026-12-31T00:30")
+    force = hass.states.get(SW).attributes["force"]
+    assert force["mode"] == "change" and force["skip"] is None
+    assert dt_util.parse_datetime(force["until"]) == at("2026-12-31T07:30")
+    await go("2026-12-31T16:00")
+    assert [c[:2] for c in calls[1:]] == [("Thu 07:30", "turn_off"), ("Thu 15:00", "turn_on")]
+    assert hass.states.get(SW).attributes["force"]["state"] == "auto"
+
+
+async def test_party_survives_edit_and_restart_after_midnight(hass, start, calls):
+    entry, update, go = await start("2026-12-30T20:41", PARTY, source="hours")
+    await update(force={"state": "on", "mode": "next"})
+    await go("2026-12-31T02:00")
+    week = every((330, 480), (900, 0))
+    await update(week=week)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await go("2026-12-31T09:00")
+    assert [c[:2] for c in calls[1:]] == [("Thu 08:00", "turn_off")]
+
+
+async def test_edit_before_skipped_change(hass, start, calls):
+    _, update, go = await start("2026-12-30T20:41", PARTY, source="hours")
+    await update(force={"state": "on", "mode": "next"})
+    await update(week=every((330, 480), (900, 1410)))
+    await go("2026-12-31T09:00")
+    assert [c[:2] for c in calls[1:]] == [("Thu 08:00", "turn_off")]
+
+
+async def test_skip_next_zone(hass, start, calls):
+    """Wyłączone ręcznie w przerwie: pomiń poranną strefę."""
+    _, update, go = await start("2026-12-30T12:00", PARTY, source="hours")
+    await go("2026-12-31T01:00")
+    calls.clear()
+    await update(force={"state": "off", "mode": "next"})
+    await go("2026-12-31T16:00")
+    assert [c[:2] for c in calls] == [("Thu 15:00", "turn_on")]
+
+
+async def test_always_on_has_no_false_end(hass, start, calls):
+    await start("2026-12-30T12:00", every((0, 720), (720, 0)), source="hours")
+    state = hass.states.get(SW).attributes
+    assert state["next_change"] is None and state["next_off"] == []

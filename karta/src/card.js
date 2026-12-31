@@ -186,9 +186,11 @@ class HarmonogramCard extends LitElement {
     let text;
     if (!v.entities.length) text = this._txt.addEntities;
     else if (v.force.state !== 'auto') {
-      text = this._txt.forced(v.force.state === 'on', v.force.mode === 'change' && v.force.until && this._until(v.force.until, zone, ''));
+      const lit = v.force.state === 'on', until = v.force.until || (lit ? v.next_off : v.next_on)[v.force.mode === 'next' ? 1 : 0];
+      text = this._txt.forced(lit, enabled && v.force.mode !== 'hold' && until && this._time(until, zone));
     } else if (!enabled) text = this._txt.automationOff;
-    else if (v.schedule_on) text = (on ? this._txt.willGoOff : this._txt.manuallyOff) + (next ? this._until(next, zone, this._txt.at) : '');
+    else if (v.schedule_on && !next) text = on ? this._txt.alwaysOn : this._txt.offNow;
+    else if (v.schedule_on) text = (on ? this._txt.willGoOff : this._txt.manuallyOff) + this._until(next, zone, this._txt.at);
     else text = next ? this._txt.willLight + this._until(next, zone, this._txt.at) : this._txt.nothingPlanned;
     return html`<div class="head">
       <span class="round ${on ? 'on' : ''}"><ha-icon icon=${this._config.icon || ICON}></ha-icon></span>
@@ -339,14 +341,22 @@ class HarmonogramCard extends LitElement {
     return html`<div class="segments ${extra}">${items.map((m) => html`<button class=${m.on ? 'sel ' + (m.kind || '') : ''} aria-pressed=${!!m.on} @click=${m.pick}>${m.text}</button>`)}</div>`;
   }
 
+  // Sama godzina, a gdy to dalej niż za dobę, także dzień tygodnia.
+  _time(iso, zone) {
+    const w = when(iso, this._now, zone, this._txt);
+    return (new Date(iso) - this._now >= 864e5 ? w.day + ' ' : '') + w.time;
+  }
+
+  // Włączone ręcznie: do końca tej albo następnej strefy. Wyłączone: do początku najbliższej albo następnej.
   _force(v, zone) {
-    const f = v.force, enabled = this._state.state === 'on', next = f.until || v.next_change;
-    const hold = f.mode === 'hold' || !enabled || !next;
+    const f = v.force, enabled = this._state.state === 'on', txt = this._txt, on = f.state === 'on';
+    const times = enabled && f.state !== 'auto' ? (on ? v.next_off : v.next_on) : [];
+    const hold = f.mode === 'hold' || !times.length, chosen = f.mode === 'next' && times.length > 1 ? 1 : 0;
     const set = (state, mode) => () => this._change({ force: { state, mode } });
-    const note = f.state === 'auto' ? (enabled ? this._txt.noteAuto : this._txt.noteDisabled) : hold ? this._txt.noteHold : this._txt.noteChange;
-    return html`<section><h3>${this._txt.manual}</h3>
-      ${this._segments([['auto', this._txt.auto], ['on', this._txt.on], ['off', this._txt.off]].map(([s, text]) => ({ text, on: f.state === s, kind: s === 'on' ? 'bright' : '', pick: set(s, 'change') })))}
-      ${f.state !== 'auto' && enabled && next ? this._segments([{ text: this._txt.untilChange + this._until(next, zone, ''), on: !hold, pick: set(f.state, 'change') }, { text: this._txt.untilCancelled, on: hold, pick: set(f.state, 'hold') }], 'quiet') : nothing}
+    const note = f.state === 'auto' ? (enabled ? txt.noteAuto : txt.noteDisabled) : hold ? txt.noteHold : txt.noteUntil(on, this._time(times[chosen], zone));
+    return html`<section><h3>${txt.manual}</h3>
+      ${this._segments([['auto', txt.auto], ['on', txt.on], ['off', txt.off]].map(([s, text]) => ({ text, on: f.state === s, kind: s === 'on' ? 'bright' : '', pick: set(s, 'change') })))}
+      ${times.length ? this._segments([...times.map((time, i) => ({ text: txt.until + this._time(time, zone), on: !hold && i === chosen, pick: set(f.state, i ? 'next' : 'change') })), { text: txt.untilCancelled, on: hold, pick: set(f.state, 'hold') }], 'quiet fit') : nothing}
       <div class="note">${note}</div></section>`;
   }
 

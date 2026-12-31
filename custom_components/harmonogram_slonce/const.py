@@ -3,7 +3,7 @@
 from typing import Any
 
 DOMAIN = "harmonogram_slonce"
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 FRONTEND_URL = f"/{DOMAIN}"
 
 ALLOWED_DOMAINS = ("light", "switch", "fan", "input_boolean", "group")
@@ -34,7 +34,9 @@ def default_options() -> dict[str, Any]:
             "ang_set": -2.5,
         },
         "entities": [],
-        "force": {"state": "auto", "mode": "change", "until": None},
+        # change: do najbliższego końca (początku) świecenia, next: do następnego,
+        # hold: do odwołania. „skip” to pominięta zmiana w trybie next.
+        "force": {"state": "auto", "mode": "change", "until": None, "skip": None},
         "last_target": None,
         "pending": [],
     }

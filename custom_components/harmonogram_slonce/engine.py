@@ -103,6 +103,18 @@ def state_at(segments: list[Segment], now: datetime) -> tuple[bool, datetime | N
     return False, None
 
 
+def upcoming(
+    segments: list[Segment], now: datetime, limit: datetime
+) -> tuple[list[datetime], list[datetime]]:
+    """Dwa najbliższe włączenia i dwa najbliższe wyłączenia.
+
+    Zmiany od „limit” to tylko koniec obliczanego okresu, więc się nie liczą.
+    """
+    starts = [start for start, _ in segments if now < start < limit]
+    ends = [end for _, end in segments if now < end < limit]
+    return starts[:2], ends[:2]
+
+
 def minutes_of(moment: datetime | None, day: date, tz: tzinfo) -> int | None:
     """Minuta doby zegarowej liczona od początku podanego dnia."""
     if moment is None:
