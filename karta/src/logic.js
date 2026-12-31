@@ -74,3 +74,16 @@ export function ago(iso, now, txt) {
   if (m < 1440) return txt.hours(Math.floor(m / 60));
   return txt.days(Math.floor(m / 1440));
 }
+
+// Dzień albo noc teraz: od kiedy, do kiedy, ile zostało i jaka część minęła. Bez wschodu lub zachodu: null.
+export function skyNow(days, { weekday, minute }) {
+  const today = days[weekday];
+  // Dni są z bieżącego tygodnia, więc na jego brzegach bierzemy dzisiejsze godziny (różnica do kilku minut).
+  const near = (step, key) => days[weekday + step]?.[key] ?? today[key];
+  const { rise, set } = today;
+  if (rise === null || set === null) return null;
+  const day = minute >= rise && minute < set;
+  const from = day ? rise : minute < rise ? near(-1, 'set') : set, to = day ? set : minute < rise ? rise : near(1, 'rise');
+  const start = !day && minute < rise ? from - DAY : from, end = !day && minute >= rise ? to + DAY : to;
+  return { day, from, to, left: end - minute, part: (minute - start) / (end - start) };
+}

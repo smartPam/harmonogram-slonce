@@ -1,6 +1,6 @@
 import { LitElement, html, svg, css, nothing } from 'lit';
 import { guard } from 'lit/directives/guard.js';
-import { DAY, two, fmt, cut, planned, lit, describe, bounds, local, when, ago } from './logic.js';
+import { DAY, two, fmt, cut, planned, lit, describe, bounds, local, when, ago, skyNow } from './logic.js';
 import { texts, pageTexts } from './i18n.js';
 
 const DOMAIN = 'harmonogram_slonce';
@@ -162,8 +162,8 @@ class HarmonogramCard extends LitElement {
 
   // Rysunek słońca i wykres tygodnia powstają od nowa tylko wtedy, gdy zmieniło się coś, co na nich widać.
   _cached(v) {
-    const { weekday, minute } = this._today, txt = this._txt, elevation = this.hass.states['sun.sun']?.attributes.elevation;
-    return html`${guard([v.sun_days, weekday, minute, elevation, txt], () => this._sky(v))}
+    const { weekday, minute } = this._today, txt = this._txt;
+    return html`${guard([v.sun_days, weekday, minute, txt], () => this._sky(v))}
       ${guard([v.week, v.sun_days, weekday, minute, this._selected, this._tip, txt], () => this._chart(v))}`;
   }
 
@@ -192,22 +192,23 @@ class HarmonogramCard extends LitElement {
     </div>`;
   }
 
+  // Płaski łuk: w dzień słońce od wschodu do zachodu, w nocy księżyc od zachodu do wschodu.
   _sky(v) {
-    const day = v.sun_days[this._today.weekday], { rise, set } = day;
-    const elevation = this.hass.states['sun.sun']?.attributes.elevation;
-    const noon = rise !== null && set !== null ? (rise + set) / 2 : 720;
-    const x = (m) => (m / DAY) * 400, y = (m) => 54 - 44 * Math.cos(((m - noon) / DAY) * 2 * Math.PI);
-    const level = rise !== null ? y(rise) : 54, r = rise ?? 0, s = set ?? 0;
-    const line = (a, b) => { const p = []; for (let m = a; m < b; m += 10) p.push(m); p.push(b); return p.map((m) => x(m).toFixed(1) + ' ' + y(m).toFixed(1)).join('L'); };
-    const area = (a, b) => (b > a ? `M${x(a)} ${level}L${line(a, b)}L${x(b)} ${level}Z` : '');
-    const now = this._today.minute, up = now >= r && now < s;
-    return html`<div class="sky">
-      <div class="times"><div>${this._txt.sunrise}<b>${fmt(rise)}</b></div><div>${this._txt.sunNow}<b>${typeof elevation === 'number' ? degrees(elevation, this._txt.comma) : '—'}</b></div><div>${this._txt.sunset}<b>${fmt(set)}</b></div></div>
-      <svg viewBox="0 0 400 104" role="img" aria-label="${this._txt.sunrise} ${fmt(rise)}, ${this._txt.sunset} ${fmt(set)}">
-        ${svg`<path class="night" d=${area(0, r) + area(s, DAY)}></path><path class="day" d=${area(r, s)}></path>
-        <path class="curve" d=${'M' + line(0, DAY)}></path><path class="horizon" d=${`M0 ${level}H400`}></path>
-        <circle class=${up ? 'up' : 'down'} cx=${x(now)} cy=${y(now)} r="9"></circle>`}
-      </svg></div>`;
+    const txt = this._txt, s = skyNow(v.sun_days, this._today);
+    if (!s) return html`<div class="sky none">${txt.noSun}</div>`;
+    const { day, from, to, left, part } = s, gap = 0.055;
+    const x = (q) => 66 + 268 * q, y = (q) => 38 - 108 * q * (1 - q);
+    const path = (a, b) => (b <= a ? '' : 'M' + Array.from({ length: 25 }, (_, i) => { const q = a + ((b - a) * i) / 24; return x(q).toFixed(1) + ' ' + y(q).toFixed(1); }).join('L'));
+    const names = day ? [txt.sunrise, txt.sunset] : [txt.sunset, txt.sunrise];
+    const wait = (day ? txt.toSunset : txt.toSunrise) + (left >= 60 ? Math.floor(left / 60) + ' h ' : '') + (left % 60) + ' min';
+    return html`<div class="sky"><svg viewBox="0 -4 400 53" role="img" aria-label="${names[0]} ${fmt(from)}, ${names[1]} ${fmt(to)}, ${wait}">
+      ${svg`<path class="arc" d=${path(part + gap, 1)}></path><path class=${day ? 'arc sun' : 'arc moon'} d=${path(0, part - gap)}></path>
+      <g transform="translate(${x(part).toFixed(1)} ${y(part).toFixed(1)})">${day
+        ? svg`<path class="rays" d="M10 0H14M-10 0H-14M0 10V14M0 -10V-14M7.1 7.1L9.9 9.9M-7.1 7.1L-9.9 9.9M7.1 -7.1L9.9 -9.9M-7.1 -7.1L-9.9 -9.9"></path><circle class="disc" r="6"></circle>`
+        : svg`<path class="crescent" transform="rotate(-25)" d="M3.2 -9A9 9 0 1 0 3.2 9A10.4 10.4 0 0 1 3.2 -9Z"></path>`}</g>
+      <text class="hour" x="50" y="42" text-anchor="end">${fmt(from)}</text><text class="hour" x="350" y="42">${fmt(to)}</text>
+      <text class="wait" x="200" y="45" text-anchor="middle">${wait}</text>`}
+    </svg></div>`;
   }
 
   updated(changed) {
@@ -344,6 +345,7 @@ class HarmonogramCard extends LitElement {
 
   _sun(v) {
     const s = v.sun, angle = s.mode === 'angle', day = v.sun_days[this._selected];
+    const elevation = this.hass.states['sun.sun']?.attributes.elevation;
     const change = (c, delay = 700) => this._change({ sun: { ...this._view.sun, ...c } }, { delay });
     const row = (title, at, base, words, key) => {
       const field = angle ? 'ang_' + key : key, size = angle ? 0.5 : 5, limit = angle ? 12 : 120;
@@ -356,7 +358,8 @@ class HarmonogramCard extends LitElement {
     return html`<section class="tight"><div class="line"><h3>${this._txt.sunTitle}</h3>
       ${this._segments([['time', this._txt.time], ['angle', this._txt.angle]].map(([mode, text]) => ({ text, on: s.mode === mode, pick: () => change({ mode }, 0) })), 'small')}</div>
       ${row(this._txt.onFrom, day.dark_from, day.set, this._txt.setWords, 'set')}
-      ${row(this._txt.offBy, day.dark_to, day.rise, this._txt.riseWords, 'rise')}</section>`;
+      ${row(this._txt.offBy, day.dark_to, day.rise, this._txt.riseWords, 'rise')}
+      ${angle && typeof elevation === 'number' ? html`<div class="note">${this._txt.sunNow}: ${degrees(elevation, this._txt.comma)}</div>` : nothing}</section>`;
   }
 
   _name(id) { return this.hass.states[id]?.attributes.friendly_name || id; }
@@ -415,13 +418,11 @@ class HarmonogramCard extends LitElement {
     .toggle.on span { background: var(--acc); justify-content: flex-end; }
     .columns { display: flex; flex-wrap: wrap; gap: 18px 32px; }
     .column { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 18px; }
-    .times { display: grid; grid-template-columns: 1fr auto 1fr; font-size: 13px; color: var(--soft); }
-    .times div:nth-child(2) { text-align: center; } .times div:nth-child(3) { text-align: right; }
-    .times b { display: block; font-size: 18px; font-weight: 400; color: var(--ink); }
-    .sky svg { display: block; width: 100%; height: auto; overflow: visible; }
-    .night { fill: color-mix(in srgb, #3d5a99 42%, transparent); } .day { fill: #5b9fd6; }
-    .curve { fill: none; stroke: #7f9cc0; stroke-width: 2; } .horizon { stroke: var(--soft); stroke-width: 1.5; }
-    circle { stroke: var(--bar); stroke-width: 2.5; } circle.up { fill: var(--bar); } circle.down { fill: var(--dim); }
+    .sky { margin-bottom: 12px; } .sky.none { text-align: center; font-size: 13px; color: var(--soft); }
+    .sky svg { display: block; width: 100%; max-height: 57px; overflow: visible; }
+    .arc { fill: none; stroke: var(--fill2); stroke-width: 4; stroke-linecap: round; } .arc.sun { stroke: #ffc933; } .arc.moon { stroke: #7f98cf; }
+    .rays { fill: none; stroke: #ffc933; stroke-width: 2.5; stroke-linecap: round; } .disc { fill: #ffc933; } .crescent { fill: color-mix(in srgb, #8fa8dd 70%, var(--ink)); }
+    .hour { font-size: 16px; fill: var(--ink); } .wait { font-size: 14px; fill: var(--soft); }
     .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 44px; padding: 0 6px 0 0; border-radius: 10px; }
     .row.selected { height: 52px; background: color-mix(in srgb, var(--acc) 16%, transparent); }
     .chip { flex: none; width: 36px; height: 32px; border-radius: 8px; display: grid; place-items: center; font-size: 15px; font-weight: 500; background: var(--fill); }

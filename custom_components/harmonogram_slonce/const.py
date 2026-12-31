@@ -3,7 +3,7 @@
 from typing import Any
 
 DOMAIN = "harmonogram_slonce"
-VERSION = "0.2.4"
+VERSION = "0.3.0"
 FRONTEND_URL = f"/{DOMAIN}"
 
 ALLOWED_DOMAINS = ("light", "switch", "fan", "input_boolean", "group")
