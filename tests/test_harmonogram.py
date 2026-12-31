@@ -301,3 +301,44 @@ async def test_sun_is_reused_until_something_changes(hass, start, calls, freezer
 
     freezer.move_to("2027-01-06 12:00:00+01:00")
     assert manager.attributes()["sun_days"] != moved
+
+
+async def test_hours_only_ignores_sun(hass, start, calls):
+    _, _, go = await start("2026-12-30T09:00", every((600, 720)), source="hours")
+    await go("2026-12-31T09:00")
+    assert [c[:2] for c in calls] == [("Wed 10:00", "turn_on"), ("Wed 12:00", "turn_off")]
+    days = hass.states.get(SW).attributes["sun_days"]
+    assert all(d["night"] == [[0, 1440]] for d in days)
+
+
+async def test_sun_only_ignores_hours(hass, start, calls):
+    """Świeci od zachodu do wschodu, także przez północ i bez godzin."""
+    _, _, go = await start("2026-12-30T12:00", every(), source="sun")
+    await go("2026-12-31T12:00")
+    assert [c[1] for c in calls] == ["turn_on", "turn_off"]
+    assert "Wed 15:30" <= calls[0][0] <= "Wed 15:35"
+    assert "Thu 07:42" <= calls[1][0] <= "Thu 07:47"
+
+
+async def test_change_source(hass, start, calls):
+    """O 17:00 jest ciemno, a godziny są dopiero od 20:00."""
+    _, update, _ = await start("2026-12-30T17:00", every((1200, 1320)))
+    assert calls == []
+    assert (await update(source="hours"))["success"]
+    assert calls == []
+    assert (await update(source="sun"))["success"]
+    assert [c[1] for c in calls] == ["turn_on"]
+    assert (await update(source="both"))["success"]
+    assert [c[1] for c in calls] == ["turn_on", "turn_off"]
+    assert not (await update(source="inne"))["success"]
+
+
+async def test_old_settings_keep_both(hass, start, calls):
+    """Harmonogram zapisany przed dodaniem trybów działa jak dotąd."""
+    entry, _, _ = await start("2026-12-30T12:00", every((600, 780)))
+    options = {k: v for k, v in entry.options.items() if k != "source"}
+    hass.config_entries.async_update_entry(entry, options=options)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(SW).attributes["source"] == "both"
+    assert calls == []

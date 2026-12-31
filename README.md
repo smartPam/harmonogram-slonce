@@ -7,6 +7,7 @@
 Integracja Home Assistant z własną kartą. Jedna karta zamiast łańcucha: harmonogram, pomocnik, automatyzacja.
 
 - dowolne godziny dla każdego dnia tygodnia, także przez północ,
+- trzy tryby: harmonogram i słońce, tylko harmonogram albo tylko słońce,
 - warunek słońca: przesunięcie w minutach albo kąt w stopniach,
 - sterowanie ręczne do kolejnej zmiany albo do odwołania,
 - encje wybierane na karcie: `light`, `switch`, `fan`, `input_boolean`, `group`.

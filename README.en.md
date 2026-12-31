@@ -7,6 +7,7 @@
 A Home Assistant integration with its own card. One card instead of a chain of schedule, helper and automation.
 
 - any hours for each day of the week, also past midnight,
+- three modes: schedule and sun, schedule only or sun only,
 - sun condition: an offset in minutes or an angle in degrees,
 - manual control until the next change or until cancelled,
 - entities picked on the card: `light`, `switch`, `fan`, `input_boolean`, `group`.

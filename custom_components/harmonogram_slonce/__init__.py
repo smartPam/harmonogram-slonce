@@ -28,6 +28,7 @@ CHANGES = {
         [vol.All([vol.All([MINUTE], vol.Length(min=2, max=2))], vol.Length(max=12))],
         vol.Length(min=7, max=7),
     ),
+    vol.Optional("source"): vol.In(["both", "hours", "sun"]),
     vol.Optional("sun"): {
         vol.Required("mode"): vol.In(["time", "angle"]),
         vol.Required("rise"): OFFSET,

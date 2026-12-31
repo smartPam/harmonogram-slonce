@@ -150,21 +150,26 @@ class HarmonogramCard extends LitElement {
     const folded = this._folded;
     return html`<ha-card class=${folded ? 'folded' : ''} style="--bar: ${color}">
       ${this._header(v, zone)}
-      ${folded ? nothing : html`<div class="columns">
-        <div class="column">${this._cached(v)}</div>
-        <div class="column">${this._hours(v)}${this._force(v, zone)}${this._sun(v)}${this._entities(v)}
-        </div>
+      ${folded ? nothing : html`<div class="mode" role="group" aria-label=${this._txt.modeLabel}>${this._segments(['both', 'hours', 'sun'].map((source) => ({ text: this._txt.modes[source], on: v.source === source, pick: () => this._setSource(source) })), 'fit')}</div>
+      <div class="columns">
+        <div class="column">${this._cached(v)}${v.source === 'sun' ? this._sun(v) : nothing}</div>
+        <div class="column">${v.source === 'sun' ? nothing : this._hours(v)}${this._force(v, zone)}${v.source === 'both' ? this._sun(v) : nothing}${this._entities(v)}</div>
       </div>`}
       ${this._error ? html`<div class="toast" role="alert"><span>${this._error}</span></div>` : nothing}
       ${this._undo ? html`<div class="toast" role="status"><span>${this._undo.text}</span><button @click=${this._doUndo}>${this._txt.undo}</button></div>` : nothing}
     </ha-card>`;
   }
 
+  _setSource(source) {
+    this._day = null; this._copy = null; this._tip = null;
+    this._change({ source });
+  }
+
   // Rysunek słońca i wykres tygodnia powstają od nowa tylko wtedy, gdy zmieniło się coś, co na nich widać.
   _cached(v) {
     const { weekday, minute } = this._today, txt = this._txt;
-    return html`${guard([v.sun_days, weekday, minute, txt], () => this._sky(v))}
-      ${guard([v.week, v.sun_days, weekday, minute, this._selected, this._tip, txt], () => this._chart(v))}`;
+    return html`${v.source === 'hours' ? nothing : guard([v.sun_days, weekday, minute, txt], () => this._sky(v))}
+      ${v.source === 'sun' ? nothing : guard([v.source, v.week, v.sun_days, weekday, minute, this._selected, this._tip, txt], () => this._chart(v))}`;
   }
 
   _until(iso, zone, prefix) {
@@ -244,7 +249,7 @@ class HarmonogramCard extends LitElement {
           : html`<button class="row" aria-label=${label} @click=${() => { this._day = d; this._copy = null; this._undo = null; this._tip = null; }}>${chip}<span class="track">${inside}</span></button>`;
       })}
       <div class="axis" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
-      <div class="legend"><span><i class="lit"></i>${this._txt.legendLit}</span><span><i class="dim"></i>${this._txt.legendDim}</span><span><i class="line"></i>${this._txt.legendNow}</span></div>
+      <div class="legend"><span><i class="lit"></i>${this._txt.legendLit}</span>${v.source === 'hours' ? nothing : html`<span><i class="dim"></i>${this._txt.legendDim}</span>`}<span><i class="line"></i>${this._txt.legendNow}</span></div>
       <div class="note">${this._txt.hint}</div>
     </div>`;
   }
@@ -355,10 +360,10 @@ class HarmonogramCard extends LitElement {
       return html`<div class="sunrow"><div class="grow"><div>${title} ${fmt(at)}</div><div class="note">${text}</div></div>
         <button class="btn step" aria-label="${title}: ${this._txt.less}" @click=${step(-size)}>−</button><div class="value">${angle ? degrees(s[field], this._txt.comma) : offset(s[field])}</div><button class="btn step" aria-label="${title}: ${this._txt.more}" @click=${step(size)}>+</button></div>`;
     };
-    return html`<section class="tight"><div class="line"><h3>${this._txt.sunTitle}</h3>
+    return html`<section class="tight"><div class="line"><h3>${v.source === 'sun' ? this._txt.modes.sun : this._txt.sunTitle}</h3>
       ${this._segments([['time', this._txt.time], ['angle', this._txt.angle]].map(([mode, text]) => ({ text, on: s.mode === mode, pick: () => change({ mode }, 0) })), 'small')}</div>
-      ${row(this._txt.onFrom, day.dark_from, day.set, this._txt.setWords, 'set')}
-      ${row(this._txt.offBy, day.dark_to, day.rise, this._txt.riseWords, 'rise')}
+      ${row(v.source === 'sun' ? this._txt.onAt : this._txt.onFrom, day.dark_from, day.set, this._txt.setWords, 'set')}
+      ${row(v.source === 'sun' ? this._txt.offAt : this._txt.offBy, day.dark_to, day.rise, this._txt.riseWords, 'rise')}
       ${angle && typeof elevation === 'number' ? html`<div class="note">${this._txt.sunNow}: ${degrees(elevation, this._txt.comma)}</div>` : nothing}</section>`;
   }
 
@@ -457,6 +462,7 @@ class HarmonogramCard extends LitElement {
     .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; } .days .chip { width: auto; height: 36px; }
     .segments { display: flex; padding: 2px; border-radius: 10px; background: var(--fill); }
     .segments button { flex: 1; min-width: 0; min-height: 34px; padding: 0 6px; border-radius: 8px; font-size: 15px; font-weight: 500; }
+    .mode { margin-bottom: 16px; } .segments.fit button { flex: 1 1 auto; font-size: 14px; }
     .segments.small { flex: none; } .segments.small button { min-width: 62px; }
     .segments .sel { background: var(--acc); color: var(--onacc); } .segments .bright { background: var(--bar); color: #1c1c1c; }
     .segments.quiet .sel { background: var(--fill2); color: var(--ink); }

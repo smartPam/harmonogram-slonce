@@ -3,7 +3,7 @@
 from typing import Any
 
 DOMAIN = "harmonogram_slonce"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 FRONTEND_URL = f"/{DOMAIN}"
 
 ALLOWED_DOMAINS = ("light", "switch", "fan", "input_boolean", "group")
@@ -23,6 +23,8 @@ def default_options() -> dict[str, Any]:
     """Ustawienia nowego harmonogramu."""
     return {
         "enabled": True,
+        # both: godziny ORAZ słońce, hours: tylko godziny, sun: tylko słońce
+        "source": "both",
         "week": [[] for _ in WEEKDAYS],
         "sun": {
             "mode": "time",

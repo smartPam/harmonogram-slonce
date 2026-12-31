@@ -81,10 +81,15 @@ def lit_segments(
     sun: Callable[[date], SunDay],
     today: date,
     tz: tzinfo,
+    source: str = "both",
     ahead: int = 8,
 ) -> list[Segment]:
-    """Kiedy encje mają być włączone: godziny ORAZ ciemność."""
+    """Kiedy encje mają być włączone: godziny, ciemność albo jedno ORAZ drugie."""
     days = [today + timedelta(days=i) for i in range(-2, ahead + 1)]
+    if source == "hours":
+        return planned(week, days, tz)
+    if source == "sun":
+        return nights(sun, days)
     return intersect(planned(week, days, tz), nights(sun, days))
 
 

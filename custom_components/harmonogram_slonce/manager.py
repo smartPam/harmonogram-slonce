@@ -108,7 +108,7 @@ class ScheduleManager:
     ) -> None:
         """Zapisz zmiany z karty i wykonaj to, co z nich wynika."""
         before = set(self.data["entities"])
-        for key in ("week", "sun", "entities"):
+        for key in ("source", "week", "sun", "entities"):
             if key in changes:
                 self.data[key] = deepcopy(changes[key])
         self.data["pending"] = [
@@ -120,7 +120,7 @@ class ScheduleManager:
             mode = force["mode"] if self.data["enabled"] else "hold"
             self.data["force"] = {"state": force["state"], "mode": mode, "until": None}
             force_all = True
-        elif {"week", "sun"} & changes.keys():
+        elif {"source", "week", "sun"} & changes.keys():
             self.data["force"]["until"] = None  # policz koniec od nowa
         added = [e for e in self.data["entities"] if e not in before]
         if "entities" in changes:
@@ -166,7 +166,9 @@ class ScheduleManager:
         tz = dt_util.get_default_time_zone()
         today = now.astimezone(tz).date()
         sun = self._sun_calc()
-        segments = engine.lit_segments(self.data["week"], sun, today, tz)
+        segments = engine.lit_segments(
+            self.data["week"], sun, today, tz, self.data["source"]
+        )
         self.schedule_on, self.next_change = engine.state_at(segments, now)
 
     @callback
@@ -312,11 +314,14 @@ class ScheduleManager:
                     "set": engine.minutes_of(info.set, day, tz),
                     "dark_from": engine.minutes_of(info.dark_from, day, tz),
                     "dark_to": engine.minutes_of(info.dark_to, day, tz),
-                    "night": engine.night_minutes(dark, day, tz),
+                    "night": [[0, engine.DAY]]
+                    if self.data["source"] == "hours"
+                    else engine.night_minutes(dark, day, tz),
                 }
             )
         force = self.data["force"]
         return {
+            "source": self.data["source"],
             "week": self.data["week"],
             "sun": self.data["sun"],
             "entities": self.data["entities"],
